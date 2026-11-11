@@ -77,8 +77,9 @@ export function buildApi(db) {
       `SELECT r.*, c.display_name AS creator_name, c.phone AS creator_phone, c.line_id AS creator_line,
               c.user_id AS creator_user_id, b.name AS brand_name, b.contact_person AS brand_contact,
               cp.name AS campaign_name, cp.commission_type, cp.commission_value, cp.commission_rate,
-              pr.name AS product_name, pr.sku AS product_sku, pr.price AS product_price, pr.stock AS product_stock,
-              ch.channel_name, ch.channel_url, pl.name AS channel_platform, pl.url_pattern AS platform_url_pattern
+              pr.name AS product_name, pr.sku AS product_sku, pr.price AS product_price, pr.stock AS product_stock, pr.sample_url AS product_sample_url,
+              ch.channel_name, ch.channel_url, pl.name AS channel_platform, pl.url_pattern AS platform_url_pattern,
+              usp.file_name AS sample_proof_name
        FROM requests r
        JOIN creators c ON c.id = r.creator_id
        JOIN brands b ON b.id = r.brand_id
@@ -86,6 +87,7 @@ export function buildApi(db) {
        JOIN products pr ON pr.id = r.product_id
        LEFT JOIN creator_channels ch ON ch.id = r.channel_id
        LEFT JOIN platforms pl ON pl.id = ch.platform_id
+       LEFT JOIN uploads usp ON usp.id = r.sample_proof_id
        WHERE r.id = ?`
     ).get(id);
 
@@ -135,7 +137,7 @@ export function buildApi(db) {
         approve: isAdmin && r.status === "pending",
         reject: isAdmin && r.status === "pending",
         ship: isAdmin && r.status === "approved",
-        receive: (isOwner || isAdmin) && r.status === "shipped",
+        receive: (isOwner || isAdmin) && ["approved", "shipped"].includes(r.status),
         submitClip: isOwner && ["approved", "shipped", "received", "revision"].includes(r.status),
         submitPosted: isOwner && clips.some((c) => c.status === "approved") &&
           ["approved", "shipped", "received", "clip_submitted", "revision"].includes(r.status),
@@ -445,8 +447,8 @@ export function buildApi(db) {
       const b = ctx.body;
       requireFields(b, ["campaign_id", "name"]);
       const info = db.prepare(
-        "INSERT INTO products (campaign_id, name, sku, price, stock, is_active, created_at) VALUES (?, ?, ?, ?, ?, 1, ?)"
-      ).run(toInt(b.campaign_id), cleanText(b.name, 160), cleanText(b.sku, 60), Number(b.price) || 0, toInt(b.stock), nowIso());
+        "INSERT INTO products (campaign_id, name, sku, price, stock, sample_url, is_active, created_at) VALUES (?, ?, ?, ?, ?, ?, 1, ?)"
+      ).run(toInt(b.campaign_id), cleanText(b.name, 160), cleanText(b.sku, 60), Number(b.price) || 0, toInt(b.stock), cleanText(b.sample_url, 400), nowIso());
       log(ctx.user.id, "create_product", "product", Number(info.lastInsertRowid), b.name);
       return { id: Number(info.lastInsertRowid) };
     },
@@ -456,12 +458,13 @@ export function buildApi(db) {
       const id = toInt(ctx.params.id);
       const b = ctx.body;
       db.prepare(
-        "UPDATE products SET name = COALESCE(?, name), sku = COALESCE(?, sku), price = COALESCE(?, price), stock = COALESCE(?, stock), is_active = COALESCE(?, is_active) WHERE id = ?"
+        "UPDATE products SET name = COALESCE(?, name), sku = COALESCE(?, sku), price = COALESCE(?, price), stock = COALESCE(?, stock), sample_url = COALESCE(?, sample_url), is_active = COALESCE(?, is_active) WHERE id = ?"
       ).run(
         b.name === undefined ? null : cleanText(b.name, 160),
         b.sku === undefined ? null : cleanText(b.sku, 60),
         b.price === undefined ? null : Number(b.price),
         b.stock === undefined ? null : toInt(b.stock),
+        b.sample_url === undefined ? null : cleanText(b.sample_url, 400),
         b.is_active === undefined ? null : (b.is_active ? 1 : 0),
         id
       );
@@ -527,14 +530,27 @@ export function buildApi(db) {
         }
       }
 
-      let channelId = b.channel_id ? toInt(b.channel_id) : null;
-      if (channelId) {
+      let channelId = b.channel_id && b.channel_id !== "new" ? toInt(b.channel_id) : null;
+      if (b.channel_id === "new" || (!channelId && cleanText(b.new_channel_name))) {
+        const platName = cleanText(b.sample_platform, 60) || "TikTok Shop";
+        const platRow = b.new_platform_id
+          ? db.prepare("SELECT * FROM platforms WHERE id = ?").get(toInt(b.new_platform_id))
+          : db.prepare("SELECT * FROM platforms WHERE LOWER(name) = LOWER(?) ORDER BY id LIMIT 1").get(platName) ||
+            db.prepare("SELECT * FROM platforms ORDER BY sort_order, id LIMIT 1").get();
+        const chName = cleanText(b.new_channel_name || b.platform_order_ref || creator.display_name, 80);
+        if (!chName) throw httpError(400, "กรุณาระบุชื่อช่องหรือแอคเคาท์ที่ใช้กดขอสินค้า");
+        const hasAny = db.prepare("SELECT COUNT(*) as c FROM creator_channels WHERE creator_id = ?").get(creator.id).c;
+        const chInfo = db.prepare(
+          `INSERT INTO creator_channels (creator_id, platform_id, channel_name, channel_url, followers, avg_views, category, is_primary, created_at)
+           VALUES (?, ?, ?, ?, 0, 0, '', ?, ?)`
+        ).run(creator.id, platRow ? platRow.id : 1, chName, cleanText(b.new_channel_url, 300), hasAny === 0 ? 1 : 0, nowIso());
+        channelId = Number(chInfo.lastInsertRowid);
+      } else if (channelId) {
         const channel = db.prepare("SELECT * FROM creator_channels WHERE id = ? AND creator_id = ?")
           .get(channelId, creator.id);
         if (!channel) throw httpError(400, "กรุณาเลือกช่องทางที่ผูกกับโปรไฟล์ของครีเอเตอร์");
       } else {
         const primary = db.prepare("SELECT id FROM creator_channels WHERE creator_id = ? ORDER BY is_primary DESC, id LIMIT 1").get(creator.id);
-        if (!primary && ctx.user.role !== "admin") throw httpError(400, "กรุณาเพิ่มช่องทางออนไลน์ในโปรไฟล์ก่อนขอสินค้า");
         channelId = primary ? primary.id : null;
       }
 
@@ -544,16 +560,21 @@ export function buildApi(db) {
       if (dup) throw httpError(409, "มีคำขอสำหรับสินค้านี้ที่ยังดำเนินการอยู่แล้ว");
 
       const clipCount = Math.max(1, toInt(b.clip_count, 1));
+      const requestMode = b.request_mode === "direct_ship" ? "direct_ship" : "platform_sample";
+      const samplePlatform = cleanText(b.sample_platform, 60) || "TikTok Shop";
+      const platformOrderRef = cleanText(b.platform_order_ref, 120);
+      const sampleProofId = b.sample_proof_id ? toInt(b.sample_proof_id) : null;
       const code = nextCode("REQ", "requests");
       const info = db.prepare(
-        `INSERT INTO requests (code, creator_id, channel_id, product_id, campaign_id, brand_id, clip_count, status, note, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?)`
+        `INSERT INTO requests (code, creator_id, channel_id, product_id, campaign_id, brand_id, clip_count, status,
+           request_mode, sample_platform, platform_order_ref, sample_proof_id, note, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?, ?, ?, ?, ?)`
       ).run(code, creator.id, channelId, product.id, campaign.id, campaign.brand_id, clipCount,
-        cleanText(b.note, 500), nowIso(), nowIso());
+        requestMode, samplePlatform, platformOrderRef, sampleProofId, cleanText(b.note, 500), nowIso(), nowIso());
 
       const adminIds = db.prepare("SELECT id FROM users WHERE role = 'admin'").all();
       for (const a of adminIds) {
-        notify(a.id, "มีคำขอสินค้าใหม่", `${code} · ${creator.display_name}`, "#/admin/requests", "request");
+        notify(a.id, "มีคำขอสินค้าตัวอย่างใหม่", `${code} · ${creator.display_name} (${samplePlatform})`, "#/admin/requests", "request");
       }
       if (ctx.user.role === "admin") {
         notify(creator.user_id, "แอดมินสร้างคำขอสินค้าให้คุณ", `${code} · ${product.name}`, "#/requests", "request");
@@ -633,7 +654,7 @@ export function buildApi(db) {
         log(ctx.user.id, "ship_request", "request", id, b);
       } else if (action === "receive") {
         if (r.creator_user_id !== ctx.user.id && !admin) throw httpError(403, "ไม่มีสิทธิ์");
-        if (r.status !== "shipped") throw httpError(400, "สถานะไม่ถูกต้อง");
+        if (!["approved", "shipped"].includes(r.status)) throw httpError(400, "สถานะไม่ถูกต้อง");
         db.prepare("UPDATE requests SET status='received', received_at=?, updated_at=? WHERE id=?").run(nowIso(), nowIso(), id);
         log(ctx.user.id, "receive_request", "request", id, admin && r.creator_user_id !== ctx.user.id ? "แอดมินยืนยันแทน" : null);
       } else if (action === "cancel") {
@@ -1142,6 +1163,7 @@ export function buildApi(db) {
         id_card: [".jpg", ".jpeg", ".png", ".webp", ".pdf"],
         slip: [".jpg", ".jpeg", ".png", ".webp", ".pdf"],
         screenshot: [".jpg", ".jpeg", ".png", ".webp"],
+        sample_proof: [".jpg", ".jpeg", ".png", ".webp", ".pdf"],
         misc: [".jpg", ".jpeg", ".png", ".pdf"],
       };
       if (!allowed[kind]) throw httpError(400, "ชนิดไฟล์ไม่ถูกต้อง");

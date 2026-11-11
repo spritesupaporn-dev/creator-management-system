@@ -113,9 +113,10 @@ export async function pullFromSupabase(db) {
       importDbSnapshot(db, fullRows[0].payload);
       lastSyncedAt = fullRows[0].updated_at;
       initialSeedChecked = true;
-      // Ensure any legacy rows without username are backfilled and synced once
+      // Ensure any legacy rows without username or sample_platform are backfilled and synced once
       const missing = db.prepare("SELECT COUNT(*) as c FROM users WHERE username IS NULL OR username = ''").get().c;
-      if (missing > 0) {
+      const missingSample = db.prepare("SELECT COUNT(*) as c FROM requests WHERE sample_platform IS NULL OR sample_platform = ''").get().c;
+      if (missing > 0 || missingSample > 0) {
         const defaults = {
           "admin@cms.local": "admin",
           "finance@cms.local": "finance",
@@ -128,6 +129,10 @@ export async function pullFromSupabase(db) {
         for (const [email, uname] of Object.entries(defaults)) {
           try { db.prepare("UPDATE users SET username = ? WHERE email = ? AND (username IS NULL OR username = '')").run(uname, email); } catch {}
         }
+        try {
+          db.prepare("UPDATE requests SET sample_platform = 'TikTok Shop', request_mode = COALESCE(request_mode, 'platform_sample') WHERE sample_platform IS NULL OR sample_platform = ''").run();
+          db.prepare("UPDATE products SET sample_url = 'https://shop.tiktok.com/' WHERE sample_url IS NULL OR sample_url = ''").run();
+        } catch {}
         await pushToSupabase(db);
       }
     }
@@ -161,18 +166,39 @@ export async function pushToSupabase(db) {
 }
 
 async function mirrorTablesToPostgres(payload) {
+  const extraCols = {
+    products: ["sample_url"],
+    requests: ["request_mode", "sample_platform", "platform_order_ref", "sample_proof_id"],
+  };
   const tasks = [];
   for (const t of TABLES) {
     const rows = payload[t];
     if (!Array.isArray(rows) || rows.length === 0) continue;
     const pk = t === "sessions" ? "sid" : "id";
     tasks.push(
-      fetch(`${SUPABASE_URL}/rest/v1/${t}?on_conflict=${pk}`, {
-        method: "POST",
-        headers: headers({ Prefer: "resolution=merge-duplicates,return=minimal" }),
-        body: JSON.stringify(rows),
-        signal: AbortSignal.timeout(6000),
-      }).catch(() => {})
+      (async () => {
+        try {
+          const r = await fetch(`${SUPABASE_URL}/rest/v1/${t}?on_conflict=${pk}`, {
+            method: "POST",
+            headers: headers({ Prefer: "resolution=merge-duplicates,return=minimal" }),
+            body: JSON.stringify(rows),
+            signal: AbortSignal.timeout(6000),
+          });
+          if (!r.ok && extraCols[t]) {
+            const stripped = rows.map((row) => {
+              const copy = { ...row };
+              for (const c of extraCols[t]) delete copy[c];
+              return copy;
+            });
+            await fetch(`${SUPABASE_URL}/rest/v1/${t}?on_conflict=${pk}`, {
+              method: "POST",
+              headers: headers({ Prefer: "resolution=merge-duplicates,return=minimal" }),
+              body: JSON.stringify(stripped),
+              signal: AbortSignal.timeout(6000),
+            });
+          }
+        } catch {}
+      })()
     );
   }
   await Promise.allSettled(tasks);

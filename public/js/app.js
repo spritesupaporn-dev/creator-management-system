@@ -165,7 +165,7 @@ const staffNav = [
 const creatorNav = [
   { group: "งานของฉัน", items: [
     { href: "#/home", label: "ภาพรวม", icon: "home" },
-    { href: "#/browse", label: "ขอสินค้า", icon: "tag" },
+    { href: "#/browse", label: "ขอสินค้าตัวอย่าง", icon: "tag" },
     { href: "#/requests", label: "งานของฉัน", icon: "list" },
     { href: "#/payouts", label: "การเงินของฉัน", icon: "wallet" },
   ]},
@@ -368,8 +368,8 @@ async function pageCreatorHome() {
 }
 
 async function pageBrowse() {
-  setContent("ขอสินค้า", `<div class="empty">กำลังโหลด…</div>`);
-  const camps = await api("/api/browse");
+  setContent("ขอสินค้าตัวอย่าง", `<div class="empty">กำลังโหลด…</div>`);
+  const [camps, platforms] = await Promise.all([api("/api/browse"), api("/api/platforms")]);
   const channels = state.me.channels || [];
   let brandFilter = "all";
   let qSearch = "";
@@ -397,10 +397,13 @@ async function pageBrowse() {
         <div class="products">
           ${c.products.map((p) => `
             <div class="prod">
-              <div style="flex:1"><div class="nm">${e(p.name)}</div><div class="sku">SKU ${e(p.sku || "-")} · คงเหลือ ${p.stock} ชิ้น</div></div>
+              <div style="flex:1">
+                <div class="nm">${e(p.name)}</div>
+                <div class="sku">SKU ${e(p.sku || "-")} · คงเหลือ ${p.stock} ชิ้น ${p.sample_url ? `· <a href="${e(p.sample_url)}" target="_blank">🔗 ลิงก์แพลตฟอร์ม</a>` : ""}</div>
+              </div>
               ${p.myStatus
                 ? `<span class="badge ${(STATUS[p.myStatus] || ["", "gray"])[1]}">${(STATUS[p.myStatus] || [p.myStatus])[0]}</span>`
-                : `<button class="btn sm" data-action="request-product" data-product="${p.id}" data-campaign="${c.id}" ${p.stock <= 0 || quotaFull ? "disabled" : ""}>${p.stock <= 0 ? "หมดสต็อก" : quotaFull ? "เต็มแล้ว" : "ขอสินค้า"}</button>`}
+                : `<button class="btn sm" data-action="request-product" data-product="${p.id}" data-campaign="${c.id}" ${p.stock <= 0 || quotaFull ? "disabled" : ""}>${p.stock <= 0 ? "หมดสต็อก" : quotaFull ? "เต็มแล้ว" : "ขอสินค้าตัวอย่าง"}</button>`}
             </div>`).join("") || `<div class="small muted">ยังไม่มีสินค้าในแคมเปญนี้</div>`}
         </div>
       </div>`;
@@ -409,23 +412,32 @@ async function pageBrowse() {
     $("#browse-grid").innerHTML = cards || `<div class="empty"><b>ไม่พบแคมเปญที่ตรงกับเงื่อนไข</b></div>`;
     $$("#brand-chips .chip").forEach((ch) => ch.classList.toggle("active", ch.dataset.brand === brandFilter));
     $$("[data-action=request-product]").forEach((btn) => {
-      btn.addEventListener("click", () => openRequestProductModal(Number(btn.dataset.product), Number(btn.dataset.campaign), channels));
+      btn.addEventListener("click", () => {
+        const camp = camps.find((x) => String(x.id) === btn.dataset.campaign);
+        const prod = (camp ? camp.products : []).find((x) => String(x.id) === btn.dataset.product);
+        openRequestProductModal(prod, camp, channels, platforms);
+      });
     });
   };
 
-  setContent("ขอสินค้า", `
-    <div class="page-head"><div><h1>ขอสินค้า</h1><p>เลือกแบรนด์และสินค้าที่ต้องการรีวิว ระบบจะส่งคำขอให้ทีมงานอนุมัติ</p></div></div>
-    ${channels.length ? "" : `<div class="card" style="border-color:#fcd34d;background:#fffbeb;margin-bottom:14px">
-      <b>ยังไม่มีช่องทางออนไลน์</b>
-      <div class="small" style="margin:4px 0 8px">กรุณาเพิ่มช่องทางของคุณก่อนส่งคำขอ เพื่อให้ทีมงานติดต่อและตรวจงานได้</div>
-      <a class="btn sm" href="#/profile">ไปเพิ่มช่องทาง</a>
-    </div>`}
+  setContent("ขอสินค้าตัวอย่าง", `
+    <div class="page-head">
+      <div><h1>ขอสินค้าตัวอย่าง (ในแพลตฟอร์ม)</h1><p>เลือกแคมเปญและสินค้า กดขอตัวอย่างในแพลตฟอร์ม (เช่น TikTok Shop / Shopee) แล้วแจ้งยืนยันคำขอที่นี่เพื่อให้แอดมินอนุมัติ</p></div>
+    </div>
+    <div class="card" style="background:#f0fdfa;border-color:#99f6e4;margin-bottom:14px">
+      <div class="strong" style="color:#0f766e;margin-bottom:4px">💡 ขั้นตอนการขอสินค้าตัวอย่างในแพลตฟอร์ม</div>
+      <div class="small" style="color:#115e59">
+        1) กดขอสินค้าตัวอย่างฟรีในแพลตฟอร์ม (เช่น <b>TikTok Shop</b> หรือ <b>Shopee</b>) &nbsp;→&nbsp;
+        2) กดปุ่ม <b>“ขอสินค้าตัวอย่าง”</b> ของสินค้านั้นด้านล่าง พร้อมระบุแพลตฟอร์ม ชื่อช่อง/แอคเคาท์ที่ใช้กดขอ และแนบภาพแคปหน้าจอ &nbsp;→&nbsp;
+        3) แอดมินจะกดอนุมัติในแพลตฟอร์มและในระบบ เพื่อให้คุณส่งคลิปตรวจและรับค่าตอบแทน
+      </div>
+    </div>
     <div class="toolbar">
       <div class="chips" id="brand-chips">
         <button class="chip active" data-brand="all">ทุกแบรนด์</button>
         ${brands.map((b) => `<button class="chip" data-brand="${e(b)}">${e(b)}</button>`).join("")}
       </div>
-      <div class="search"><span>${icon("search")}</span><input id="browse-search" placeholder="ค้นหาแคมเปญ / แบรนด์"></div>
+      <div class="search"><span>${icon("search")}</span><input id="browse-search" placeholder="ค้นหาแคมเปญ / แบรนด์ / สินค้า"></div>
     </div>
     <div class="camp-grid" id="browse-grid" style="margin-top:14px"></div>`);
 
@@ -434,28 +446,123 @@ async function pageBrowse() {
   draw();
 }
 
-function openRequestProductModal(productId, campaignId, channels) {
+function openRequestProductModal(prod, camp, channels, platforms = []) {
+  if (!prod || !camp) return;
+  const hasChannels = channels && channels.length > 0;
   const modal = openModal({
-    title: "ส่งคำขอสินค้า",
-    sub: "เลือกช่องทางที่จะโพสต์และจำนวนคลิป",
+    title: `ขอสินค้าตัวอย่าง · ${prod.name}`,
+    sub: `แบรนด์ ${camp.brand_name} · แคมเปญ "${camp.name}"`,
+    wide: true,
     body: `<form id="req-form">
-      <div class="field"><label>ช่องทางที่จะโพสต์</label>
-        <select name="channel_id" required>
-          ${channels.map((c) => `<option value="${c.id}" ${c.is_primary ? "selected" : ""}>${e(c.channel_name)} · ${e(c.platform_name)}${c.is_primary ? " (ช่องหลัก)" : ""}</option>`).join("")}
-        </select>
-        ${channels.length ? "" : '<div class="hint" style="color:#b91c1c">ยังไม่มีช่องทาง กรุณาเพิ่มในโปรไฟล์ก่อน</div>'}
+      <div class="doc-item" style="background:#f8fafc;border-color:#cbd5e1;margin-bottom:12px;align-items:center">
+        <div style="flex:1">
+          <div class="small muted">สินค้าที่เลือกขอตัวอย่าง</div>
+          <div class="strong" style="font-size:15px">${e(camp.brand_name)} — ${e(prod.name)}</div>
+          <div class="small">รหัส SKU: <span class="mono">${e(prod.sku || "-")}</span> · คงเหลือ ${prod.stock} ชิ้น · ค่าตอบแทน: <b>${formatCommission(camp)}</b></div>
+        </div>
+        ${prod.sample_url ? `<a class="btn soft sm" href="${e(prod.sample_url)}" target="_blank">🔗 เปิดหน้าสินค้าในแพลตฟอร์ม</a>` : ""}
       </div>
-      <div class="field"><label>จำนวนคลิป</label><input type="number" name="clip_count" min="1" max="10" value="1" required></div>
-      <div class="field"><label>ไอเดีย / สคริปต์ / หมายเหตุถึงทีมงาน</label><textarea name="note" placeholder="เช่น อยากรีวิวแบบใช้จริง 7 วัน ลง TikTok"></textarea></div>
+
+      <div class="form-grid">
+        <div class="field">
+          <label>วิธีขอรับสินค้าตัวอย่าง *</label>
+          <select name="request_mode" id="rf-mode">
+            <option value="platform_sample">กดขอสินค้าตัวอย่างในแพลตฟอร์ม (TikTok Shop / Shopee ฯลฯ)</option>
+            <option value="direct_ship">ให้แบรนด์จัดส่งตรงตามที่อยู่ในโปรไฟล์</option>
+          </select>
+        </div>
+        <div class="field">
+          <label>แพลตฟอร์มที่กดขอสินค้าตัวอย่าง *</label>
+          <select name="sample_platform" id="rf-plat">
+            <option value="TikTok Shop">TikTok Shop (กดขอตัวอย่างฟรีในตะกร้า)</option>
+            <option value="Shopee">Shopee Affiliate Sample</option>
+            <option value="Lazada">Lazada</option>
+            <option value="TikTok">TikTok</option>
+            <option value="Instagram">Instagram</option>
+            <option value="Facebook">Facebook</option>
+            <option value="YouTube">YouTube</option>
+          </select>
+        </div>
+      </div>
+
+      <div class="field">
+        <label>ช่องทาง / แอคเคาท์ที่ใช้กดขอและโพสต์รีวิว *</label>
+        <select name="channel_id" id="rf-channel" required>
+          ${channels.map((c) => `<option value="${c.id}" ${c.is_primary ? "selected" : ""}>${e(c.channel_name)} · ${e(c.platform_name)}${c.is_primary ? " (ช่องหลัก)" : ""}</option>`).join("")}
+          <option value="new" ${hasChannels ? "" : "selected"}>+ ระบุชื่อช่อง / แอคเคาท์ที่ใช้กดขอในแพลตฟอร์มใหม่ตรงนี้</option>
+        </select>
+      </div>
+
+      <div id="rf-new-channel-wrap" class="card" style="background:#fffbeb;border-color:#fde68a;margin-bottom:12px;display:${hasChannels ? "none" : "block"}">
+        <div class="small strong" style="margin-bottom:6px">ระบุช่องทางของคุณที่ใช้กดขอสินค้าตัวอย่าง (ระบบจะบันทึกเข้าโปรไฟล์ให้อัตโนมัติ)</div>
+        <div class="form-grid">
+          <div class="field"><label>ชื่อช่อง / ชื่อแอคเคาท์ในแพลตฟอร์ม *</label><input name="new_channel_name" id="rf-new-ch-name" value="${e(state.me.creator ? state.me.creator.display_name || "" : "")}" placeholder="เช่น @beauty.pim"></div>
+          <div class="field"><label>ลิงก์ช่อง (ถ้ามี)</label><input name="new_channel_url" placeholder="เช่น https://www.tiktok.com/@beauty.pim"></div>
+        </div>
+      </div>
+
+      <div class="form-grid">
+        <div class="field">
+          <label>ชื่อแอคเคาท์ที่กดขอ / เลขคำขอตัวอย่างในแพลตฟอร์ม *</label>
+          <input name="platform_order_ref" required value="${e(hasChannels ? channels[0].channel_name : (state.me.creator ? state.me.creator.display_name || "" : ""))}" placeholder="เช่น @beauty.pim หรือเลข Order ตัวอย่างใน TikTok Shop">
+          <div class="hint">เพื่อให้แอดมินค้นหาและกดอนุมัติคำขอตัวอย่างของคุณในระบบหลังบ้านแพลตฟอร์มได้ถูกต้อง</div>
+        </div>
+        <div class="field">
+          <label>จำนวนคลิปที่จะทำส่ง *</label>
+          <input type="number" name="clip_count" min="1" max="10" value="1" required>
+        </div>
+      </div>
+
+      <div class="field">
+        <label>แนบภาพแคปหน้าจอที่กดขอสินค้าตัวอย่างในแพลตฟอร์ม (ถ้ามี)</label>
+        <input type="file" id="rf-proof-file" accept=".jpg,.jpeg,.png,.webp,.pdf">
+        <div class="progress" id="rf-proof-prog" style="display:none"><div></div></div>
+      </div>
+
+      <div class="field">
+        <label>ไอเดียคอนเทนต์ / สคริปต์ / หมายเหตุถึงแอดมิน</label>
+        <textarea name="note" placeholder="เช่น กดขอตัวอย่างใน TikTok Shop เรียบร้อยแล้ว อยากรีวิวสาธิตวิธีชงดื่มตอนเช้า"></textarea>
+      </div>
     </form>`,
-    foot: `<button class="btn ghost" data-close>ยกเลิก</button><button class="btn" id="req-submit" ${channels.length ? "" : "disabled"}>ส่งคำขอ</button>`,
+    foot: `<button class="btn ghost" data-close>ยกเลิก</button><button class="btn" id="req-submit">ยืนยันการขอสินค้าตัวอย่าง</button>`,
   });
+
+  let sampleProofId = null;
+  const chSelect = $("#rf-channel", modal);
+  const newChWrap = $("#rf-new-channel-wrap", modal);
+  chSelect.addEventListener("change", () => {
+    newChWrap.style.display = chSelect.value === "new" ? "block" : "none";
+  });
+
+  $("#rf-proof-file", modal).addEventListener("change", async (ev) => {
+    const file = ev.target.files[0];
+    if (!file) return;
+    const prog = $("#rf-proof-prog", modal);
+    prog.style.display = "block";
+    try {
+      const up = await uploadFile(file, "sample_proof", (p) => { prog.firstElementChild.style.width = p + "%"; });
+      sampleProofId = up.id;
+      showToast("อัปโหลดภาพหลักฐานการกดขอตัวอย่างแล้ว");
+    } catch (err) {
+      showToast(err.message, "err");
+    }
+  });
+
   $("#req-submit", modal).addEventListener("click", async () => {
     const fd = Object.fromEntries(new FormData($("#req-form", modal)));
+    if (fd.channel_id === "new" && !String(fd.new_channel_name || "").trim()) {
+      return showToast("กรุณาระบุชื่อช่อง / แอคเคาท์ที่ใช้กดขอสินค้า", "err");
+    }
+    if (!String(fd.platform_order_ref || "").trim()) {
+      return showToast("กรุณาระบุชื่อแอคเคาท์หรือเลขคำขอตัวอย่างในแพลตฟอร์ม", "err");
+    }
     try {
-      await api("/api/requests", { method: "POST", body: { ...fd, product_id: productId } });
+      await api("/api/requests", {
+        method: "POST",
+        body: { ...fd, product_id: prod.id, sample_proof_id: sampleProofId },
+      });
       closeModal();
-      showToast("ส่งคำขอสินค้าแล้ว รอการอนุมัติจากทีมงาน");
+      showToast("แจ้งขอสินค้าตัวอย่างเรียบร้อยแล้ว รอแอดมินอนุมัติในแพลตฟอร์มและในระบบ");
       await refreshMe();
       render();
     } catch (err) { showToast(err.message, "err"); }
@@ -768,10 +875,10 @@ async function pageRequestsAdmin() {
   const draw = () => {
     const rows = list
       .filter((r) => filter === "all" || r.status === filter)
-      .filter((r) => !search || `${r.code} ${r.creator_name} ${r.brand_name} ${r.product_name}`.toLowerCase().includes(search))
+      .filter((r) => !search || `${r.code} ${r.creator_name} ${r.brand_name} ${r.product_name} ${r.sample_platform || ""} ${r.platform_order_ref || ""}`.toLowerCase().includes(search))
       .map((r) => `<tr class="clickable" data-action="open-request" data-id="${r.id}">
         <td class="mono">${e(r.code)}</td>
-        <td><div class="strong">${e(r.creator_name)}</div><div class="sub">${e(r.channel_name || "")} ${r.channel_platform ? "· " + e(r.channel_platform) : ""}</div></td>
+        <td><div class="strong">${e(r.creator_name)}</div><div class="sub">${e(r.channel_name || r.platform_order_ref || "")} ${r.sample_platform ? `· <span class="tag">${e(r.sample_platform)}</span>` : r.channel_platform ? "· " + e(r.channel_platform) : ""}</div></td>
         <td><div>${e(r.brand_name)}</div><div class="sub">${e(r.product_name)}</div></td>
         <td>${badge(r.status)}${r.overdue ? ' <span class="badge red">เลยกำหนด</span>' : ""}</td>
         <td>${fdate(r.clip_due_at)}</td>
@@ -1409,7 +1516,11 @@ async function openRequestModal(id) {
             ${r.note ? `<div class="muted" style="margin-top:7px">หมายเหตุ</div><div>${e(r.note)}</div>` : ""}
           </div>
           <div class="small">
-            <div class="muted">ช่องทาง</div><div>${e(r.channel_name || "—")} ${r.channel_platform ? "· " + e(r.channel_platform) : ""}</div>
+            <div class="muted">รูปแบบการขอสินค้าตัวอย่าง</div>
+            <div><b>${r.request_mode === "direct_ship" ? "แบรนด์จัดส่งตรงตามที่อยู่โปรไฟล์" : `กดขอตัวอย่างในแพลตฟอร์ม (${e(r.sample_platform || "TikTok Shop")})`}</b></div>
+            ${r.platform_order_ref ? `<div class="muted" style="margin-top:7px">ชื่อแอคเคาท์ / เลขคำขอในแพลตฟอร์ม</div><div class="mono strong">${e(r.platform_order_ref)}</div>` : ""}
+            ${r.sample_proof_id ? `<div style="margin-top:7px"><a class="btn soft sm" href="/api/files/${r.sample_proof_id}" target="_blank">📎 ดูภาพแคปหน้าจอการกดขอตัวอย่าง</a></div>` : ""}
+            <div class="muted" style="margin-top:7px">ช่องทางที่โพสต์</div><div>${e(r.channel_name || "—")} ${r.channel_platform ? "· " + e(r.channel_platform) : ""}</div>
             <div class="muted" style="margin-top:7px">ติดต่อครีเอเตอร์</div><div>${e(r.creator_phone || "—")} ${r.creator_line ? "· LINE " + e(r.creator_line) : ""}</div>
             ${r.tracking_no ? `<div class="muted" style="margin-top:7px">พัสดุจัดส่ง</div><div>${e(r.carrier || "")} ${e(r.tracking_no)}</div>` : ""}
             ${r.reject_reason ? `<div class="muted" style="margin-top:7px">เหตุผลที่ต้องแก้ไข/ไม่อนุมัติ</div><div style="color:#b91c1c;font-weight:600">${e(r.reject_reason)}</div>` : ""}
@@ -1841,6 +1952,7 @@ function openProductModal(campaignId, prod = null) {
         <div class="field"><label>SKU</label><input name="sku" value="${e(prod ? prod.sku || "" : "")}"></div>
         <div class="field"><label>ราคา (บาท)</label><input type="number" name="price" min="0" value="${prod ? prod.price : 0}"></div>
         <div class="field"><label>สต็อกคงเหลือ (ชิ้น)</label><input type="number" name="stock" min="0" value="${prod ? prod.stock : 50}"></div>
+        <div class="field full"><label>ลิงก์กดขอสินค้าตัวอย่างในแพลตฟอร์ม (เช่น TikTok Shop / Shopee)</label><input name="sample_url" placeholder="https://shop.tiktok.com/..." value="${e(prod ? prod.sample_url || "" : "")}"></div>
         ${prod ? `<div class="field full"><label>สถานะสินค้า</label><select name="is_active">
           <option value="1" ${prod.is_active ? "selected" : ""}>เปิดให้ขอรีวิว</option>
           <option value="0" ${!prod.is_active ? "selected" : ""}>ปิดชั่วคราว</option>

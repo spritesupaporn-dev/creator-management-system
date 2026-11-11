@@ -116,6 +116,7 @@ CREATE TABLE IF NOT EXISTS products (
   sku TEXT,
   price REAL DEFAULT 0,
   stock INTEGER NOT NULL DEFAULT 0,
+  sample_url TEXT,
   is_active INTEGER NOT NULL DEFAULT 1,
   created_at TEXT NOT NULL
 );
@@ -130,6 +131,10 @@ CREATE TABLE IF NOT EXISTS requests (
   brand_id INTEGER NOT NULL REFERENCES brands(id),
   clip_count INTEGER NOT NULL DEFAULT 1,
   status TEXT NOT NULL DEFAULT 'pending',
+  request_mode TEXT NOT NULL DEFAULT 'platform_sample',
+  sample_platform TEXT,
+  platform_order_ref TEXT,
+  sample_proof_id INTEGER REFERENCES uploads(id),
   note TEXT,
   clip_due_at TEXT,
   post_due_at TEXT,
@@ -231,7 +236,16 @@ function migrate(db) {
   ensureColumn(db, "users", "username", "TEXT");
   ensureColumn(db, "platforms", "url_pattern", "TEXT");
   ensureColumn(db, "campaigns", "commission_rate", "REAL NOT NULL DEFAULT 0");
+  ensureColumn(db, "products", "sample_url", "TEXT");
   ensureColumn(db, "requests", "stock_deducted", "INTEGER NOT NULL DEFAULT 0");
+  ensureColumn(db, "requests", "request_mode", "TEXT NOT NULL DEFAULT 'platform_sample'");
+  ensureColumn(db, "requests", "sample_platform", "TEXT");
+  ensureColumn(db, "requests", "platform_order_ref", "TEXT");
+  ensureColumn(db, "requests", "sample_proof_id", "INTEGER");
+
+  // Backfill sample_platform & sample_url for demo data if empty
+  db.prepare("UPDATE requests SET sample_platform = 'TikTok Shop' WHERE sample_platform IS NULL OR sample_platform = ''").run();
+  db.prepare("UPDATE products SET sample_url = 'https://shop.tiktok.com/' WHERE sample_url IS NULL OR sample_url = ''").run();
 
   db.exec("CREATE UNIQUE INDEX IF NOT EXISTS idx_users_username ON users(username) WHERE username IS NOT NULL AND username <> '';");
 
