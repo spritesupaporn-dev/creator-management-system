@@ -1,0 +1,17 @@
+{
+  "name": "creator-management-system",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Creator Management System — Full-stack Web App (Vercel + Supabase)",
+  "type": "module",
+  "engines": {
+    "node": "22.x"
+  },
+  "scripts": {
+    "start": "node server.js",
+    "build": "echo \"Build ready for Vercel\""
+  },
+  "dependencies": {
+    "better-sqlite3": "^11.8.1"
+  }
+}

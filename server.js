@@ -1,0 +1,253 @@
+import http from "node:http";
+import os from "node:os";
+import fs from "node:fs";
+import path from "node:path";
+import crypto from "node:crypto";
+import {
+  ROOT, UPLOAD_DIR, SESSION_TTL, readJson, sendJson, sendError, sendFile,
+  serveStatic, parseCookies, hashPassword, verifyPassword, isEmail, cleanText, nowIso,
+} from "./lib.js";
+import { initDb } from "./db.js";
+import { buildApi } from "./api.js";
+import {
+  pullFromSupabase,
+  pushToSupabase,
+  uploadFileToSupabase,
+  ensureFileFromSupabase,
+} from "./supabase-sync.js";
+
+const PORT = Number(process.env.PORT || 3000);
+const db = initDb();
+const api = buildApi(db);
+fs.mkdirSync(UPLOAD_DIR, { recursive: true });
+
+function createSession(res, userId) {
+  const sid = crypto.randomUUID();
+  const exp = Date.now() + SESSION_TTL;
+  db.prepare("INSERT INTO sessions (sid, user_id, exp, created_at) VALUES (?, ?, ?, ?)").run(
+    sid, userId, exp, nowIso()
+  );
+  res.setHeader("Set-Cookie", `cms_sid=${sid}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${SESSION_TTL / 1000}`);
+}
+
+function destroySession(req, res) {
+  const sid = parseCookies(req).cms_sid;
+  if (sid) db.prepare("DELETE FROM sessions WHERE sid = ?").run(sid);
+  res.setHeader("Set-Cookie", "cms_sid=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0");
+}
+
+function currentUser(req) {
+  const sid = parseCookies(req).cms_sid;
+  if (!sid) return null;
+  const s = db.prepare("SELECT * FROM sessions WHERE sid = ?").get(sid);
+  if (!s) return null;
+  if (Date.now() > s.exp) {
+    db.prepare("DELETE FROM sessions WHERE sid = ?").run(sid);
+    return null;
+  }
+  const user = db.prepare("SELECT * FROM users WHERE id = ?").get(s.user_id);
+  if (!user || user.status === "suspended") return null;
+  return user;
+}
+
+const routes = [
+  { m: "GET", p: "/api/me", h: api.me },
+  { m: "PUT", p: "/api/me", h: api.updateProfile },
+  { m: "POST", p: "/api/me/channels", h: api.addChannel },
+  { m: "PUT", p: "/api/me/channels/:id/primary", h: api.setPrimaryChannel },
+  { m: "DELETE", p: "/api/me/channels/:id", h: api.deleteChannel },
+  { m: "POST", p: "/api/me/docs", h: api.attachDoc },
+  { m: "GET", p: "/api/platforms", h: api.platforms },
+  { m: "POST", p: "/api/platforms", h: api.createPlatform },
+  { m: "PUT", p: "/api/platforms/:id", h: api.updatePlatform },
+  { m: "GET", p: "/api/brands", h: api.brands },
+  { m: "POST", p: "/api/brands", h: api.createBrand },
+  { m: "PUT", p: "/api/brands/:id", h: api.updateBrand },
+  { m: "GET", p: "/api/campaigns", h: api.campaigns },
+  { m: "POST", p: "/api/campaigns", h: api.createCampaign },
+  { m: "PUT", p: "/api/campaigns/:id", h: api.updateCampaign },
+  { m: "POST", p: "/api/products", h: api.createProduct },
+  { m: "PUT", p: "/api/products/:id", h: api.updateProduct },
+  { m: "GET", p: "/api/browse", h: api.browse },
+  { m: "POST", p: "/api/requests", h: api.createRequest },
+  { m: "GET", p: "/api/requests", h: api.requests },
+  { m: "GET", p: "/api/requests/:id", h: api.requestDetail },
+  { m: "POST", p: "/api/requests/:id/actions", h: api.requestAction },
+  { m: "POST", p: "/api/requests/:id/clips", h: api.addClip },
+  { m: "POST", p: "/api/clips/:id/review", h: api.reviewClip },
+  { m: "POST", p: "/api/clips/:id/posted", h: api.submitPosted },
+  { m: "GET", p: "/api/payouts", h: api.payouts },
+  { m: "POST", p: "/api/payouts", h: api.createPayout },
+  { m: "POST", p: "/api/payouts/:id/actions", h: api.payoutAction },
+  { m: "GET", p: "/api/dashboard", h: api.dashboard },
+  { m: "GET", p: "/api/creator/dashboard", h: api.creatorDashboard },
+  { m: "GET", p: "/api/creators", h: api.creators },
+  { m: "GET", p: "/api/creators/:id", h: api.creatorDetail },
+  { m: "POST", p: "/api/creators/:id/actions", h: api.creatorAction },
+  { m: "GET", p: "/api/users", h: api.users },
+  { m: "POST", p: "/api/users", h: api.createUser },
+  { m: "PUT", p: "/api/users/:id", h: api.updateUser },
+  { m: "GET", p: "/api/backups", h: api.backups },
+  { m: "POST", p: "/api/backups", h: api.createBackup },
+  { m: "GET", p: "/api/notifications", h: api.notifications },
+  { m: "POST", p: "/api/notifications/read", h: api.readNotifications },
+  { m: "GET", p: "/api/activity", h: api.activity },
+  { m: "GET", p: "/api/reports", h: api.reports },
+  { m: "POST", p: "/api/upload", h: api.upload, raw: true },
+];
+
+function matchRoute(method, pathname) {
+  for (const r of routes) {
+    if (r.m !== method) continue;
+    const rp = r.p.split("/");
+    const pp = pathname.split("/");
+    if (rp.length !== pp.length) continue;
+    const params = {};
+    let ok = true;
+    for (let i = 0; i < rp.length; i++) {
+      if (rp[i].startsWith(":")) params[rp[i].slice(1)] = pp[i];
+      else if (rp[i] !== pp[i]) { ok = false; break; }
+    }
+    if (ok) return { route: r, params };
+  }
+  return null;
+}
+
+export async function handler(req, res) {
+  const url = new URL(req.url, `http://${req.headers.host || "localhost"}`);
+  const pathname = decodeURI(url.pathname);
+
+  try {
+    if (req.method === "GET" && !pathname.startsWith("/api/")) {
+      return serveStatic(res, pathname);
+    }
+
+    await pullFromSupabase(db);
+
+    if (req.method === "GET" && /^\/api\/files\/\d+$/.test(pathname)) {
+      const user = currentUser(req);
+      if (!user) return sendJson(res, 401, { error: "กรุณาเข้าสู่ระบบ" });
+      const ctx = { user, params: { id: pathname.split("/").pop() }, query: url.searchParams, req, res, db };
+      const rec = api.fileRecord(ctx);
+      const localPath = path.join(UPLOAD_DIR, rec.stored_name);
+      await ensureFileFromSupabase(rec.stored_name, localPath);
+      return sendFile(res, localPath, rec.file_name);
+    }
+
+    const found = matchRoute(req.method, pathname);
+    if (!found && !["/api/auth/login", "/api/auth/register", "/api/auth/logout"].includes(pathname)) {
+      return sendJson(res, 404, { error: "ไม่พบเส้นทางที่ร้องขอ" });
+    }
+
+    if (pathname === "/api/auth/login" && req.method === "POST") {
+      const body = await readJson(req);
+      const loginId = cleanText(body.username || body.email, 120);
+      const user = api.authenticate(loginId, body.password);
+      if (!user || !verifyPassword(body.password, user.password_hash)) {
+        return sendJson(res, 401, { error: "Username ID / อีเมล หรือรหัสผ่านไม่ถูกต้อง" });
+      }
+      if (user.status === "suspended") return sendJson(res, 403, { error: "บัญชีนี้ถูกระงับการใช้งาน" });
+      createSession(res, user.id);
+      db.prepare("UPDATE users SET last_login_at = ? WHERE id = ?").run(nowIso(), user.id);
+      await pushToSupabase(db);
+      return sendJson(res, 200, api.me({ user, db }));
+    }
+
+    if (pathname === "/api/auth/register" && req.method === "POST") {
+      const body = await readJson(req);
+      const name = cleanText(body.name, 120);
+      const username = cleanText(body.username, 50).toLowerCase();
+      const lineId = cleanText(body.line_id, 80);
+      const email = cleanText(body.email, 120).toLowerCase();
+      const password = String(body.password || "");
+      if (!name || !username || !lineId || !email || password.length < 8) {
+        return sendJson(res, 400, { error: "กรุณากรอก ชื่อ-นามสกุล, Username ID, LINE ID, อีเมล และรหัสผ่านอย่างน้อย 8 ตัวอักษร" });
+      }
+      if (!/^[a-z0-9._-]{3,50}$/.test(username)) {
+        return sendJson(res, 400, { error: "Username ID ต้องเป็นภาษาอังกฤษ ตัวเลข หรือ . _ - (3–50 ตัวอักษร)" });
+      }
+      if (!isEmail(email)) return sendJson(res, 400, { error: "รูปแบบอีเมลไม่ถูกต้อง" });
+      if (db.prepare("SELECT id FROM users WHERE LOWER(username) = LOWER(?)").get(username)) {
+        return sendJson(res, 409, { error: "Username ID นี้ถูกใช้งานแล้ว กรุณาใช้ชื่ออื่น" });
+      }
+      if (db.prepare("SELECT id FROM users WHERE LOWER(email) = LOWER(?)").get(email)) {
+        return sendJson(res, 409, { error: "อีเมลนี้ถูกใช้งานแล้ว" });
+      }
+      const ts = nowIso();
+      const info = db.prepare(
+        "INSERT INTO users (name, username, email, password_hash, role, status, created_at) VALUES (?, ?, ?, ?, 'creator', 'active', ?)"
+      ).run(name, username, email, hashPassword(password), ts);
+      const userId = Number(info.lastInsertRowid);
+      db.prepare(
+        `INSERT INTO creators (user_id, display_name, full_name, phone, line_id, email, status, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, 'pending', ?)`
+      ).run(userId, cleanText(body.display_name || name, 80), name, cleanText(body.phone, 30),
+        lineId, email, ts);
+      db.prepare(
+        "INSERT INTO notifications (user_id, type, title, message, link, is_read, created_at) VALUES (?, 'info', ?, ?, ?, 0, ?)"
+      ).run(userId, "ยินดีต้อนรับ", "กรุณากรอกช่องทางออนไลน์ ข้อมูลบัญชีธนาคาร และอัปโหลดเอกสารยืนยันตัวตนเพื่อรอแอดมินอนุมัติ", "#/profile", ts);
+      const admins = db.prepare("SELECT id FROM users WHERE role='admin'").all();
+      for (const a of admins) {
+        db.prepare(
+          "INSERT INTO notifications (user_id, type, title, message, link, is_read, created_at) VALUES (?, 'info', ?, ?, ?, 0, ?)"
+        ).run(a.id, "ครีเอเตอร์ใหม่สมัคร (รอตรวจสอบ)", `${name} (@${username} / LINE: ${lineId})`, "#/admin/creators", ts);
+      }
+      const user = db.prepare("SELECT * FROM users WHERE id = ?").get(userId);
+      createSession(res, userId);
+      await pushToSupabase(db);
+      return sendJson(res, 200, api.me({ user, db }));
+    }
+
+    if (pathname === "/api/auth/logout" && req.method === "POST") {
+      destroySession(req, res);
+      await pushToSupabase(db);
+      return sendJson(res, 200, { ok: true });
+    }
+
+    const { route, params } = found;
+    const user = currentUser(req);
+    if (!user) return sendJson(res, 401, { error: "กรุณาเข้าสู่ระบบ" });
+
+    const ctx = { user, params, query: url.searchParams, req, res, db };
+    if (!route.raw) ctx.body = req.method === "GET" ? {} : await readJson(req, 2 * 1024 * 1024);
+
+    const result = await route.h(ctx);
+    if (route.p === "/api/upload" && result && result.stored_name) {
+      await uploadFileToSupabase(result.stored_name, path.join(UPLOAD_DIR, result.stored_name), result.mime);
+    }
+    if (req.method !== "GET") {
+      await pushToSupabase(db);
+    }
+    if (result !== undefined) sendJson(res, 200, result);
+  } catch (err) {
+    sendError(res, err);
+  }
+}
+
+export default handler;
+
+if (!process.env.VERCEL) {
+  const server = http.createServer(handler);
+  let currentPort = PORT;
+  function printBanner(port) {
+    const nets = os.networkInterfaces();
+    const ips = [];
+    for (const list of Object.values(nets)) {
+      for (const n of list || []) if (n.family === "IPv4" && !n.internal) ips.push(n.address);
+    }
+    console.log("----------------------------------------------");
+    console.log("Creator Management System (CMS) กำลังทำงาน");
+    console.log(`เครื่องนี้:  http://localhost:${port}`);
+    for (const ip of ips) console.log(`ในวง LAN:  http://${ip}:${port}`);
+    console.log("----------------------------------------------");
+  }
+  server.on("error", (err) => {
+    if ((err.code === "EADDRINUSE" || err.code === "EACCES") && currentPort === PORT) {
+      currentPort = 3050;
+      server.listen(currentPort, () => printBanner(currentPort));
+    } else {
+      throw err;
+    }
+  });
+  server.listen(currentPort, () => printBanner(currentPort));
+}

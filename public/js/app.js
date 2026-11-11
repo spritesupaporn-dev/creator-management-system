@@ -1,0 +1,1968 @@
+/* Creator Management System — Full Web App & Interactive Demo */
+const app = document.getElementById("app");
+const state = { me: null, current: "", data: {} };
+
+/* ---------------- utilities ---------------- */
+const $ = (s, root = document) => root.querySelector(s);
+const $$ = (s, root = document) => [...root.querySelectorAll(s)];
+const e = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const money = (n) => "฿" + Number(n || 0).toLocaleString("th-TH", { maximumFractionDigits: 2 });
+const fdate = (v) => {
+  if (!v) return "—";
+  const d = new Date(String(v).length <= 10 ? v + "T00:00:00" : v);
+  if (isNaN(d)) return "—";
+  return d.toLocaleDateString("th-TH", { day: "numeric", month: "short", year: "numeric" });
+};
+const fdatetime = (v) => {
+  if (!v) return "—";
+  const d = new Date(v);
+  if (isNaN(d)) return "—";
+  return d.toLocaleString("th-TH", { day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" });
+};
+const dateInput = (v) => (v ? String(v).slice(0, 10) : "");
+const dtInput = (v) => (v ? String(v).slice(0, 16) : "");
+
+const formatCommission = (c) => {
+  const val = Number(c.commission_value || 0);
+  const rate = Number(c.commission_rate || (c.commission_type === "commission" ? val : 5));
+  if (c.commission_type === "commission") return `ค่าคอม ${rate}%`;
+  if (c.commission_type === "mixed") return `เหมาจ่าย ${money(val)}/คลิป + คอม ${rate}%`;
+  return `เหมาจ่าย ${money(val)}/คลิป`;
+};
+
+const PAYOUT_TYPE_LABEL = {
+  flat: "เหมาจ่าย",
+  commission: "ค่าคอมมิชชัน",
+  mixed: "เหมาจ่าย + คอม",
+  bonus: "โบนัสพิเศษ",
+  adjustment: "ปรับปรุงยอด",
+};
+
+async function api(path, opts = {}) {
+  const init = { method: opts.method || "GET", headers: {}, credentials: "same-origin" };
+  if (opts.body !== undefined) {
+    init.headers["Content-Type"] = "application/json";
+    init.body = JSON.stringify(opts.body);
+  }
+  const res = await fetch(path, init);
+  let data = null;
+  try { data = await res.json(); } catch { data = {}; }
+  if (res.status === 401) {
+    state.me = null;
+    if (!location.hash.startsWith("#/login")) location.hash = "#/login";
+    throw new Error(data.error || "กรุณาเข้าสู่ระบบ");
+  }
+  if (!res.ok) throw new Error(data.error || "เกิดข้อผิดพลาด");
+  return data;
+}
+
+function uploadFile(file, kind, onProgress) {
+  return new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    xhr.open("POST", `/api/upload?kind=${encodeURIComponent(kind)}`);
+    xhr.setRequestHeader("X-File-Name", encodeURIComponent(file.name));
+    xhr.setRequestHeader("Content-Type", file.type || "application/octet-stream");
+    xhr.upload.onprogress = (ev) => {
+      if (ev.lengthComputable && onProgress) onProgress(Math.round((ev.loaded / ev.total) * 100));
+    };
+    xhr.onload = () => {
+      let data = {};
+      try { data = JSON.parse(xhr.responseText); } catch {}
+      if (xhr.status >= 400) reject(new Error(data.error || "อัปโหลดไม่สำเร็จ"));
+      else resolve(data);
+    };
+    xhr.onerror = () => reject(new Error("การเชื่อมต่อขัดข้องระหว่างอัปโหลด"));
+    xhr.send(file);
+  });
+}
+
+function showToast(msg, type = "ok") {
+  const el = document.createElement("div");
+  el.className = "toast " + (type === "err" ? "err" : type === "info" ? "" : "ok");
+  el.textContent = msg;
+  document.getElementById("toasts").appendChild(el);
+  setTimeout(() => el.remove(), 3600);
+}
+
+function openModal({ title, sub = "", body, foot = "", wide = false }) {
+  closeModal();
+  const ov = document.createElement("div");
+  ov.className = "modal-overlay";
+  ov.innerHTML = `<div class="modal ${wide ? "wide" : ""}" role="dialog">
+    <div class="modal-head">
+      <div><h3>${title}</h3>${sub ? `<div class="sub">${sub}</div>` : ""}</div>
+      <button class="close-x" data-close aria-label="ปิด">&times;</button>
+    </div>
+    <div class="modal-body">${body}</div>
+    ${foot ? `<div class="modal-foot">${foot}</div>` : ""}
+  </div>`;
+  ov.addEventListener("mousedown", (ev) => {
+    if (ev.target === ov || ev.target.closest("[data-close]")) closeModal();
+  });
+  document.body.appendChild(ov);
+  return $(".modal", ov);
+}
+function closeModal() {
+  $$(".modal-overlay").forEach((el) => el.remove());
+}
+
+const ICONS = {
+  home: '<path d="M3 10.5 12 3l9 7.5"/><path d="M5 9.5V21h14V9.5"/>',
+  list: '<path d="M8 6h13M8 12h13M8 18h13"/><circle cx="3.5" cy="6" r="1"/><circle cx="3.5" cy="12" r="1"/><circle cx="3.5" cy="18" r="1"/>',
+  check: '<path d="m4 12 5 5L20 6"/>',
+  wallet: '<rect x="3" y="6" width="18" height="13" rx="2"/><path d="M3 10h18"/><circle cx="17" cy="14.5" r="1.2"/>',
+  user: '<circle cx="12" cy="8" r="3.6"/><path d="M5 20c1.2-3.5 4-5.2 7-5.2s5.8 1.7 7 5.2"/>',
+  tag: '<path d="M3 11V4h7l10 10-7 7L3 11z"/><circle cx="7.5" cy="7.5" r="1.3"/>',
+  chart: '<path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/>',
+  clock: '<circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/>',
+  bell: '<path d="M18 8a6 6 0 1 0-12 0c0 6-2 7-2 7h16s-2-1-2-7"/><path d="M10.5 20a1.8 1.8 0 0 0 3 0"/>',
+  logout: '<path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><path d="m16 17 5-5-5-5"/><path d="M21 12H9"/>',
+  search: '<circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/>',
+  plus: '<path d="M12 5v14M5 12h14"/>',
+  upload: '<path d="M12 16V4"/><path d="m7 9 5-5 5 5"/><path d="M4 20h16"/>',
+  file: '<path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5"/>',
+  back: '<path d="m15 18-6-6 6-6"/>',
+  settings: '<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.77 1.05 1.51 1.09H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/>',
+};
+const icon = (n) => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">${ICONS[n] || ""}</svg>`;
+
+const STATUS = {
+  pending: ["รอตรวจสอบ", "gray"],
+  rejected: ["ไม่อนุมัติ", "red"],
+  approved: ["อนุมัติแล้ว", "blue"],
+  shipped: ["จัดส่งแล้ว", "purple"],
+  received: ["รับสินค้าแล้ว", "purple"],
+  clip_submitted: ["ส่งคลิปแล้ว", "cyan"],
+  revision: ["ต้องแก้ไข", "orange"],
+  posted: ["โพสต์แล้ว", "cyan"],
+  verified: ["ตรวจผ่าน", "green"],
+  paid: ["จ่ายเงินแล้ว", "green"],
+  cancelled: ["ยกเลิก", "red"],
+  submitted: ["รอตรวจ", "gray"],
+};
+const badge = (s) => {
+  const [label, color] = STATUS[s] || [s, "gray"];
+  return `<span class="badge ${color}">${e(label)}</span>`;
+};
+const ROLE_LABEL = { admin: "ผู้ดูแลระบบ", finance: "ฝ่ายการเงิน", creator: "ครีเอเตอร์", viewer: "ผู้บริหาร" };
+
+/* ---------------- navigation ---------------- */
+const staffNav = [
+  { group: "งานประจำวัน", items: [
+    { href: "#/dashboard", label: "แดชบอร์ด", icon: "home" },
+    { href: "#/admin/requests", label: "คำขอสินค้า", icon: "list" },
+    { href: "#/admin/review", label: "ตรวจงาน", icon: "check", roles: ["admin", "viewer"] },
+    { href: "#/finance", label: "การเงิน", icon: "wallet" },
+  ]},
+  { group: "ข้อมูลและระบบ", items: [
+    { href: "#/admin/creators", label: "ครีเอเตอร์", icon: "user" },
+    { href: "#/admin/brands", label: "แบรนด์และแคมเปญ", icon: "tag", roles: ["admin", "viewer"] },
+    { href: "#/reports", label: "รายงาน", icon: "chart" },
+    { href: "#/admin/activity", label: "ประวัติการใช้งาน", icon: "clock", roles: ["admin", "finance"] },
+    { href: "#/admin/settings", label: "ตั้งค่าและผู้ใช้", icon: "settings", roles: ["admin"] },
+  ]},
+];
+const creatorNav = [
+  { group: "งานของฉัน", items: [
+    { href: "#/home", label: "ภาพรวม", icon: "home" },
+    { href: "#/browse", label: "ขอสินค้า", icon: "tag" },
+    { href: "#/requests", label: "งานของฉัน", icon: "list" },
+    { href: "#/payouts", label: "การเงินของฉัน", icon: "wallet" },
+  ]},
+  { group: "บัญชี", items: [{ href: "#/profile", label: "โปรไฟล์และเอกสาร", icon: "user" }] },
+];
+
+function shellHTML(title, content) {
+  const me = state.me;
+  const role = me.user.role;
+  const nav = role === "creator" ? creatorNav : staffNav;
+  const path = (location.hash.slice(1) || "").split("?")[0];
+  const navHTML = nav.map((g) => {
+    const visible = g.items.filter((i) => !i.roles || i.roles.includes(role));
+    if (!visible.length) return "";
+    return `<div class="group">${g.group}</div>` +
+      visible.map((i) => `<a href="${i.href}" class="${path === i.href.slice(1) ? "active" : ""}">${icon(i.icon)}<span>${i.label}</span></a>`).join("");
+  }).join("");
+
+  return `<div class="shell">
+    <aside class="sidebar">
+      <div class="logo"><span class="brand-dot">${icon("chart")}</span><span>CMS</span></div>
+      <nav class="nav">${navHTML}</nav>
+      <div class="side-foot">Creator Management System<br>เวอร์ชัน 1.0 (Full Demo)</div>
+    </aside>
+    <div class="main">
+      <header class="topbar">
+        <div class="title">${title}</div>
+        <div class="right">
+          <select id="demo-role-switcher" class="btn soft sm" style="padding:5px 8px;font-weight:600" title="สลับบัญชี Demo ทันที">
+            <option value="">⚡ สลับบัญชี Demo...</option>
+            <option value="admin@cms.local|admin1234">👑 แอดมิน (Admin)</option>
+            <option value="finance@cms.local|finance1234">💰 การเงิน (Finance)</option>
+            <option value="viewer@cms.local|viewer1234">📊 ผู้บริหาร (Viewer)</option>
+            <option value="creator@demo.local|demo1234">🎬 ครีเอเตอร์: beauty.pim</option>
+            <option value="non.eats@demo.local|demo1234">🍜 ครีเอเตอร์: abc.eats</option>
+            <option value="mook.daily@demo.local|demo1234">✨ ครีเอเตอร์: daily.mook</option>
+          </select>
+          <button class="btn ghost icon bell" data-action="notifications" title="การแจ้งเตือน">${icon("bell")}${me.unread ? `<span class="dot">${me.unread}</span>` : ""}</button>
+          <div class="who">
+            <div class="avatar">${e((me.user.name || "U").slice(0, 1))}</div>
+            <div><div class="name">${e(me.user.name)}</div><div class="role">${ROLE_LABEL[role] || role}</div></div>
+          </div>
+          <button class="btn ghost icon" data-action="logout" title="ออกจากระบบ">${icon("logout")}</button>
+        </div>
+      </header>
+      <main class="content">${content}</main>
+    </div>
+  </div>`;
+}
+
+function setContent(title, html) {
+  state.current = title;
+  app.innerHTML = shellHTML(title, html);
+  const sw = $("#demo-role-switcher");
+  if (sw) {
+    sw.addEventListener("change", async (ev) => {
+      const val = ev.target.value;
+      if (!val) return;
+      const [email, password] = val.split("|");
+      try {
+        await api("/api/auth/login", { method: "POST", body: { email, password } });
+        state.me = await api("/api/me");
+        showToast(`สลับเป็นบัญชี ${state.me.user.name} (${ROLE_LABEL[state.me.user.role]})`);
+        location.hash = state.me.user.role === "creator" ? "#/home" : "#/dashboard";
+        render();
+      } catch (err) {
+        showToast(err.message, "err");
+      }
+    });
+  }
+}
+
+/* ---------------- auth pages ---------------- */
+function authHTML(kind) {
+  const isLogin = kind === "login";
+  return `<div class="auth">
+    <div class="auth-side">
+      <div class="brand-mark"><span class="brand-dot">${icon("chart")}</span> Creator Management System</div>
+      <div>
+        <h1>${isLogin ? "จัดการงานครีเอเตอร์<br>ได้ในที่เดียว" : "สมัครเป็นครีเอเตอร์"}</h1>
+        <p>${isLogin
+          ? "ติดตามคำขอสินค้า การส่งคลิป การโพสต์ และการจ่ายเงินของทุกแบรนด์ในระบบเดียว"
+          : "กรอกข้อมูลพื้นฐาน แล้วเพิ่มช่องทางออนไลน์ ข้อมูลบัญชี และเอกสารยืนยันตัวตนได้ในขั้นถัดไป"}</p>
+        <ul class="auth-points">
+          <li><b>·</b><span>เห็นสถานะงานทุกขั้น ตั้งแต่ขอสินค้าจนจ่ายเงิน</span></li>
+          <li><b>·</b><span>รองรับหลายแบรนด์ หลายช่องทาง หลายแพลตฟอร์ม</span></li>
+          <li><b>·</b><span>อัปโหลด Book Bank และสำเนาบัตรประชาชนได้อย่างปลอดภัย</span></li>
+        </ul>
+      </div>
+      <div style="font-size:12px;opacity:.7">© 2026 Creator Management System</div>
+    </div>
+    <div class="auth-main">
+      <div class="auth-card">
+        <h2>${isLogin ? "เข้าสู่ระบบ" : "สร้างบัญชีครีเอเตอร์"}</h2>
+        <div class="sub">${isLogin ? "ใช้ Username ID หรือ อีเมล และรหัสผ่านเพื่อเข้าสู่ระบบ" : "ใช้เวลาประมาณ 1 นาที (แยก Username ID สำหรับล็อกอิน และ LINE ID สำหรับติดต่อ)"}</div>
+        <form id="auth-form" autocomplete="on">
+          ${isLogin ? `
+          <div class="field"><label>Username ID หรือ อีเมล</label><input type="text" name="email" required autocomplete="username" placeholder="เช่น admin, beauty.pim หรือ you@example.com"></div>
+          <div class="field"><label>รหัสผ่าน</label><input type="password" name="password" required minlength="8" autocomplete="current-password" placeholder="รหัสผ่าน"></div>
+          ` : `
+          <div class="field"><label>ชื่อ-นามสกุล *</label><input type="text" name="name" required autocomplete="name" placeholder="เช่น พิมพ์ชนก ใจดี"></div>
+          <div class="field"><label>ชื่อช่อง / ชื่อที่ใช้แสดง</label><input type="text" name="display_name" autocomplete="off" placeholder="เช่น beauty.pim"></div>
+          <div class="field"><label>เบอร์โทรศัพท์ *</label><input type="text" name="phone" required autocomplete="tel" placeholder="08X-XXX-XXXX"></div>
+          <div class="field"><label>Username ID (สำหรับเข้าสู่ระบบ) *</label><input type="text" name="username" required autocomplete="username" pattern="[A-Za-z0-9._\\-]{3,50}" title="ภาษาอังกฤษ ตัวเลข หรือ . _ - (3-50 ตัวอักษร)" placeholder="เช่น beauty.pim หรือ pim01"></div>
+          <div class="field"><label>LINE ID (สำหรับติดต่อประสานงาน — ไม่ใช่ชื่อใช้เข้าสู่ระบบ) *</label><input type="text" name="line_id" required autocomplete="off" data-lpignore="true" placeholder="เช่น @pimbeauty (ใช้ติดต่อรับบรีฟเท่านั้น)"></div>
+          <div class="field"><label>อีเมล *</label><input type="email" name="email" required autocomplete="email" placeholder="you@example.com"></div>
+          <div class="field"><label>รหัสผ่าน *</label><input type="password" name="password" required minlength="8" autocomplete="new-password" placeholder="อย่างน้อย 8 ตัวอักษร"></div>`}
+          <div id="auth-err" style="color:#b91c1c;font-size:12.5px;margin-bottom:8px"></div>
+          <button class="btn block" type="submit">${isLogin ? "เข้าสู่ระบบ" : "สมัครสมาชิก"}</button>
+        </form>
+        ${isLogin ? `
+        <div style="margin-top:16px;font-size:12.5px;color:var(--muted)">
+          ยังไม่มีบัญชี? <a href="#/register">สมัครเป็นครีเอเตอร์</a>
+        </div>
+        <div class="divider"></div>
+        <div class="small muted" style="margin-bottom:8px">⚡ บัญชีทดลอง Demo (คลิกเพื่อเข้าสู่ระบบทันที)</div>
+        <div class="row" style="gap:6px">
+          <button class="btn soft sm" data-demo="admin@cms.local|admin1234">👑 แอดมิน</button>
+          <button class="btn soft sm" data-demo="finance@cms.local|finance1234">💰 การเงิน</button>
+          <button class="btn soft sm" data-demo="viewer@cms.local|viewer1234">📊 ผู้บริหาร</button>
+          <button class="btn soft sm" data-demo="creator@demo.local|demo1234">🎬 ครีเอเตอร์ (พิม)</button>
+          <button class="btn soft sm" data-demo="non.eats@demo.local|demo1234">🍜 ครีเอเตอร์ (นนท์)</button>
+        </div>` : `
+        <div style="margin-top:16px;font-size:12.5px;color:var(--muted)">มีบัญชีแล้ว? <a href="#/login">เข้าสู่ระบบ</a></div>`}
+      </div>
+    </div>
+  </div>`;
+}
+
+function renderAuth(kind) {
+  app.innerHTML = authHTML(kind);
+  $$("[data-demo]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const [email, password] = btn.dataset.demo.split("|");
+      const form = $("#auth-form");
+      form.email.value = email;
+      form.password.value = password;
+      form.requestSubmit();
+    });
+  });
+  $("#auth-form").addEventListener("submit", async (ev) => {
+    ev.preventDefault();
+    const btn = ev.target.querySelector("button[type=submit]");
+    btn.disabled = true;
+    const fd = new FormData(ev.target);
+    try {
+      if (kind === "login") {
+        await api("/api/auth/login", { method: "POST", body: Object.fromEntries(fd) });
+      } else {
+        await api("/api/auth/register", { method: "POST", body: Object.fromEntries(fd) });
+      }
+      state.me = await api("/api/me");
+      showToast(kind === "login" ? "เข้าสู่ระบบสำเร็จ" : "สมัครสมาชิกสำเร็จ");
+      location.hash = state.me.user.role === "creator" ? "#/home" : "#/dashboard";
+    } catch (err) {
+      $("#auth-err").textContent = err.message;
+    } finally {
+      btn.disabled = false;
+    }
+  });
+}
+
+/* ---------------- creator pages ---------------- */
+async function pageCreatorHome() {
+  setContent("ภาพรวม", `<div class="empty">กำลังโหลด…</div>`);
+  const d = await api("/api/creator/dashboard");
+  const s = d.stats;
+  const cStatus = state.me.creator ? state.me.creator.status : "active";
+  const rows = d.requests.map((r) => `
+    <tr class="clickable" data-action="open-request" data-id="${r.id}">
+      <td class="mono">${e(r.code)}</td>
+      <td><div class="strong">${e(r.brand_name)}</div><div class="sub">${e(r.product_name)}</div></td>
+      <td>${badge(r.status)}${r.overdue ? ' <span class="badge red">เลยกำหนด</span>' : ""}</td>
+      <td>${fdate(r.clip_due_at)}</td>
+      <td class="right">${r.payout ? money(r.payout.amount) : money(r.estimated_payout)}</td>
+    </tr>`).join("");
+
+  setContent("ภาพรวม", `
+    <div class="page-head">
+      <div><h1>สวัสดี ${e(state.me.user.name)}</h1><p>สรุปงานและรายได้ของคุณจากทุกแบรนด์</p></div>
+      <a class="btn" href="#/browse">${icon("plus")} ขอสินค้าใหม่</a>
+    </div>
+    ${cStatus === "pending" ? `<div class="card" style="border-color:#fcd34d;background:#fffbeb;margin-bottom:14px">
+      <b>บัญชีของคุณอยู่ระหว่างรอแอดมินตรวจสอบ</b>
+      <div class="small">กรุณาตรวจสอบว่ากรอกข้อมูลโปรไฟล์ ช่องทางออนไลน์ เลขบัญชีธนาคาร และเอกสารยืนยันตัวตนครบถ้วนแล้ว</div>
+    </div>` : ""}
+    <div class="grid cols-4" style="margin-bottom:14px">
+      <div class="stat"><div class="label">งานทั้งหมด</div><div class="value">${s.total}</div><div class="sub">ทุกสถานะ</div></div>
+      <div class="stat warn"><div class="label">กำลังดำเนินการ</div><div class="value">${s.active}</div><div class="sub">รอส่งงาน/รอตรวจ</div></div>
+      <div class="stat"><div class="label">รอจ่ายเงิน</div><div class="value">${money(s.pendingPayout)}</div><div class="sub">หลังตรวจผ่าน</div></div>
+      <div class="stat good"><div class="label">ได้รับแล้ว</div><div class="value">${money(s.paidTotal)}</div><div class="sub">สะสม</div></div>
+    </div>
+    <div class="card">
+      <div class="card-head"><h3>งานล่าสุด</h3><a href="#/requests" class="small">ดูทั้งหมด</a></div>
+      ${d.requests.length ? `<div class="table-wrap"><table class="data">
+        <tr><th>เลขที่</th><th>แบรนด์ / สินค้า</th><th>สถานะ</th><th>กำหนดส่งคลิป</th><th class="right">ค่าตอบแทน</th></tr>
+        ${rows}
+      </table></div>` : `<div class="empty"><b>ยังไม่มีงาน</b>เริ่มต้นด้วยการกด “ขอสินค้าใหม่”</div>`}
+    </div>`);
+}
+
+async function pageBrowse() {
+  setContent("ขอสินค้า", `<div class="empty">กำลังโหลด…</div>`);
+  const camps = await api("/api/browse");
+  const channels = state.me.channels || [];
+  let brandFilter = "all";
+  let qSearch = "";
+
+  const brands = [...new Set(camps.map((c) => c.brand_name))];
+
+  const draw = () => {
+    const filtered = camps.filter((c) =>
+      (brandFilter === "all" || c.brand_name === brandFilter) &&
+      (!qSearch || `${c.brand_name} ${c.name} ${c.description || ""}`.toLowerCase().includes(qSearch))
+    );
+    const cards = filtered.map((c) => {
+      const quotaFull = c.max_creators > 0 && c.activeCount >= c.max_creators;
+      return `<div class="camp">
+        <div class="top">
+          <div class="brand">${e(c.brand_name)}</div>
+          <div class="name">${e(c.name)}</div>
+          <div class="desc">${e(c.description || "")}</div>
+          <div class="meta">
+            <span class="tag">${formatCommission(c)}</span>
+            <span class="tag">ถึง ${fdate(c.end_date)}</span>
+            ${c.max_creators ? `<span class="tag">รับ ${c.activeCount || 0}/${c.max_creators} คน</span>` : ""}
+          </div>
+        </div>
+        <div class="products">
+          ${c.products.map((p) => `
+            <div class="prod">
+              <div style="flex:1"><div class="nm">${e(p.name)}</div><div class="sku">SKU ${e(p.sku || "-")} · คงเหลือ ${p.stock} ชิ้น</div></div>
+              ${p.myStatus
+                ? `<span class="badge ${(STATUS[p.myStatus] || ["", "gray"])[1]}">${(STATUS[p.myStatus] || [p.myStatus])[0]}</span>`
+                : `<button class="btn sm" data-action="request-product" data-product="${p.id}" data-campaign="${c.id}" ${p.stock <= 0 || quotaFull ? "disabled" : ""}>${p.stock <= 0 ? "หมดสต็อก" : quotaFull ? "เต็มแล้ว" : "ขอสินค้า"}</button>`}
+            </div>`).join("") || `<div class="small muted">ยังไม่มีสินค้าในแคมเปญนี้</div>`}
+        </div>
+      </div>`;
+    }).join("");
+
+    $("#browse-grid").innerHTML = cards || `<div class="empty"><b>ไม่พบแคมเปญที่ตรงกับเงื่อนไข</b></div>`;
+    $$("#brand-chips .chip").forEach((ch) => ch.classList.toggle("active", ch.dataset.brand === brandFilter));
+    $$("[data-action=request-product]").forEach((btn) => {
+      btn.addEventListener("click", () => openRequestProductModal(Number(btn.dataset.product), Number(btn.dataset.campaign), channels));
+    });
+  };
+
+  setContent("ขอสินค้า", `
+    <div class="page-head"><div><h1>ขอสินค้า</h1><p>เลือกแบรนด์และสินค้าที่ต้องการรีวิว ระบบจะส่งคำขอให้ทีมงานอนุมัติ</p></div></div>
+    ${channels.length ? "" : `<div class="card" style="border-color:#fcd34d;background:#fffbeb;margin-bottom:14px">
+      <b>ยังไม่มีช่องทางออนไลน์</b>
+      <div class="small" style="margin:4px 0 8px">กรุณาเพิ่มช่องทางของคุณก่อนส่งคำขอ เพื่อให้ทีมงานติดต่อและตรวจงานได้</div>
+      <a class="btn sm" href="#/profile">ไปเพิ่มช่องทาง</a>
+    </div>`}
+    <div class="toolbar">
+      <div class="chips" id="brand-chips">
+        <button class="chip active" data-brand="all">ทุกแบรนด์</button>
+        ${brands.map((b) => `<button class="chip" data-brand="${e(b)}">${e(b)}</button>`).join("")}
+      </div>
+      <div class="search"><span>${icon("search")}</span><input id="browse-search" placeholder="ค้นหาแคมเปญ / แบรนด์"></div>
+    </div>
+    <div class="camp-grid" id="browse-grid" style="margin-top:14px"></div>`);
+
+  $$("#brand-chips .chip").forEach((ch) => ch.addEventListener("click", () => { brandFilter = ch.dataset.brand; draw(); }));
+  $("#browse-search").addEventListener("input", (ev) => { qSearch = ev.target.value.toLowerCase(); draw(); });
+  draw();
+}
+
+function openRequestProductModal(productId, campaignId, channels) {
+  const modal = openModal({
+    title: "ส่งคำขอสินค้า",
+    sub: "เลือกช่องทางที่จะโพสต์และจำนวนคลิป",
+    body: `<form id="req-form">
+      <div class="field"><label>ช่องทางที่จะโพสต์</label>
+        <select name="channel_id" required>
+          ${channels.map((c) => `<option value="${c.id}" ${c.is_primary ? "selected" : ""}>${e(c.channel_name)} · ${e(c.platform_name)}${c.is_primary ? " (ช่องหลัก)" : ""}</option>`).join("")}
+        </select>
+        ${channels.length ? "" : '<div class="hint" style="color:#b91c1c">ยังไม่มีช่องทาง กรุณาเพิ่มในโปรไฟล์ก่อน</div>'}
+      </div>
+      <div class="field"><label>จำนวนคลิป</label><input type="number" name="clip_count" min="1" max="10" value="1" required></div>
+      <div class="field"><label>ไอเดีย / สคริปต์ / หมายเหตุถึงทีมงาน</label><textarea name="note" placeholder="เช่น อยากรีวิวแบบใช้จริง 7 วัน ลง TikTok"></textarea></div>
+    </form>`,
+    foot: `<button class="btn ghost" data-close>ยกเลิก</button><button class="btn" id="req-submit" ${channels.length ? "" : "disabled"}>ส่งคำขอ</button>`,
+  });
+  $("#req-submit", modal).addEventListener("click", async () => {
+    const fd = Object.fromEntries(new FormData($("#req-form", modal)));
+    try {
+      await api("/api/requests", { method: "POST", body: { ...fd, product_id: productId } });
+      closeModal();
+      showToast("ส่งคำขอสินค้าแล้ว รอการอนุมัติจากทีมงาน");
+      await refreshMe();
+      render();
+    } catch (err) { showToast(err.message, "err"); }
+  });
+}
+
+async function pageMyRequests() {
+  setContent("งานของฉัน", `<div class="empty">กำลังโหลด…</div>`);
+  const list = await api("/api/requests");
+  let filter = "all";
+  const tabs = [
+    ["all", "ทั้งหมด"], ["pending", "รอตรวจสอบ"], ["approved", "อนุมัติแล้ว"],
+    ["shipped", "จัดส่งแล้ว"], ["received", "รับสินค้าแล้ว"],
+    ["clip_submitted", "ส่งคลิปแล้ว"], ["revision", "ต้องแก้ไข"],
+    ["posted", "โพสต์แล้ว"], ["verified", "ตรวจผ่าน"], ["paid", "จ่ายแล้ว"],
+  ];
+
+  const draw = () => {
+    const rows = list.filter((r) => filter === "all" || r.status === filter).map((r) => `
+      <tr class="clickable" data-action="open-request" data-id="${r.id}">
+        <td class="mono">${e(r.code)}</td>
+        <td><div class="strong">${e(r.brand_name)}</div><div class="sub">${e(r.product_name)}</div></td>
+        <td>${badge(r.status)}${r.overdue ? ' <span class="badge red">เลยกำหนด</span>' : ""}</td>
+        <td>${r.clip_due_at ? fdate(r.clip_due_at) : "—"}</td>
+        <td class="right">${r.payout ? money(r.payout.amount) : money(r.estimated_payout)}</td>
+      </tr>`).join("");
+    $("#req-table").innerHTML = rows || `<tr><td colspan="5"><div class="empty">ไม่พบงานในสถานะนี้</div></td></tr>`;
+    $$("#req-tabs .chip").forEach((c) => c.classList.toggle("active", c.dataset.filter === filter));
+  };
+
+  setContent("งานของฉัน", `
+    <div class="page-head"><div><h1>งานของฉัน</h1><p>ติดตามสถานะทุกงานและส่งผลงาน (คลิกที่รายการเพื่อดูรายละเอียดหรือส่งงาน)</p></div><a class="btn" href="#/browse">${icon("plus")} ขอสินค้าใหม่</a></div>
+    <div class="chips" id="req-tabs" style="margin-bottom:14px">
+      ${tabs.map(([v, l]) => `<button class="chip" data-filter="${v}">${l}</button>`).join("")}
+    </div>
+    <div class="card"><div class="table-wrap"><table class="data">
+      <thead><tr><th>เลขที่</th><th>แบรนด์ / สินค้า</th><th>สถานะ</th><th>กำหนดส่งคลิป</th><th class="right">ค่าตอบแทน</th></tr></thead>
+      <tbody id="req-table"></tbody>
+    </table></div></div>`);
+
+  $$("#req-tabs .chip").forEach((c) => c.addEventListener("click", () => { filter = c.dataset.filter; draw(); }));
+  draw();
+}
+
+async function pageMyPayouts() {
+  setContent("การเงินของฉัน", `<div class="empty">กำลังโหลด…</div>`);
+  const list = await api("/api/payouts");
+  const paid = list.filter((p) => p.status === "paid").reduce((s, p) => s + p.amount, 0);
+  const pending = list.filter((p) => ["pending", "approved"].includes(p.status)).reduce((s, p) => s + p.amount, 0);
+
+  setContent("การเงินของฉัน", `
+    <div class="page-head"><div><h1>การเงินของฉัน</h1><p>ประวัติการจ่ายเงินและสลิปโอน</p></div></div>
+    <div class="grid cols-3" style="margin-bottom:14px">
+      <div class="stat good"><div class="label">ได้รับแล้ว</div><div class="value">${money(paid)}</div></div>
+      <div class="stat warn"><div class="label">รอจ่าย</div><div class="value">${money(pending)}</div></div>
+      <div class="stat"><div class="label">จำนวนรายการ</div><div class="value">${list.length}</div></div>
+    </div>
+    <div class="card"><div class="table-wrap"><table class="data">
+      <tr><th>เลขที่</th><th>งาน / รายละเอียด</th><th>ประเภท</th><th class="right">ยอดเงิน</th><th>กำหนดจ่าย</th><th>สถานะ</th><th>หลักฐาน</th></tr>
+      ${list.map((p) => `<tr>
+        <td class="mono">${e(p.code)}</td>
+        <td><div class="strong">${e(p.request_code || "รายการพิเศษ")}</div><div class="sub">${e(p.brand_name || p.note || "")}</div></td>
+        <td>${e(PAYOUT_TYPE_LABEL[p.type] || p.type)}</td>
+        <td class="right strong">${money(p.amount)}</td>
+        <td>${fdate(p.due_date)}</td>
+        <td>${p.status === "paid" ? '<span class="badge green">จ่ายแล้ว</span>' : p.status === "approved" ? '<span class="badge blue">อนุมัติจ่ายแล้ว</span>' : p.status === "cancelled" ? '<span class="badge red">ยกเลิก</span>' : '<span class="badge amber">รอจ่าย</span>'}</td>
+        <td>${p.slip_url ? `<a href="${p.slip_url}" target="_blank">ดูสลิป</a>` : p.ref_no ? `<span class="small mono">${e(p.ref_no)}</span>` : "—"}</td>
+      </tr>`).join("") || `<tr><td colspan="7"><div class="empty">ยังไม่มีรายการจ่ายเงิน</div></td></tr>`}
+    </table></div></div>`);
+}
+
+async function pageProfile() {
+  setContent("โปรไฟล์และเอกสาร", `<div class="empty">กำลังโหลด…</div>`);
+  const me = await api("/api/me");
+  state.me = me;
+  const c = me.creator || {};
+  const platforms = await api("/api/platforms");
+
+  const docsBlock = (kind, title, note, files) => `
+    <div class="doc-card">
+      <div class="ttl">${title}</div>
+      <div class="small muted">${note}</div>
+      <div class="doc-list">
+        ${files.map((f) => `<div class="doc-item">${icon("file")}<span class="nm">${e(f.name)}</span>
+          <a class="small" href="${f.url}" target="_blank">เปิดดู</a></div>`).join("") || `<div class="small muted">ยังไม่มีไฟล์</div>`}
+      </div>
+      <div style="margin-top:9px">
+        <input type="file" id="doc-${kind}" accept=".jpg,.jpeg,.png,.webp,.pdf" style="display:none">
+        <button class="btn soft sm" data-upload-doc="${kind}">${icon("upload")} อัปโหลด</button>
+        <div class="progress" id="prog-${kind}" style="display:none"><div></div></div>
+      </div>
+    </div>`;
+
+  setContent("โปรไฟล์และเอกสาร", `
+    <div class="page-head">
+      <div><h1>โปรไฟล์และเอกสาร</h1><p>ข้อมูลนี้ใช้ให้ทีมงานติดต่อ จัดส่งสินค้า และโอนเงินให้คุณ</p></div>
+      <div>${c.status === "active" ? '<span class="badge green">บัญชีอนุมัติแล้ว</span>' : c.status === "suspended" ? '<span class="badge red">บัญชีถูกระงับ</span>' : '<span class="badge amber">รอแอดมินตรวจสอบ</span>'}</div>
+    </div>
+    <div class="grid side">
+      <div>
+        <div class="card">
+          <div class="card-head"><h3>ข้อมูลส่วนตัว</h3></div>
+          <form id="personal-form">
+            <div class="form-grid">
+              <div class="field"><label>ชื่อ-นามสกุลจริง *</label><input name="full_name" required value="${e(c.full_name || "")}"></div>
+              <div class="field"><label>ชื่อช่อง / ชื่อที่ใช้แสดง *</label><input name="display_name" required value="${e(c.display_name || "")}"></div>
+              <div class="field"><label>Username ID (สำหรับเข้าสู่ระบบ) *</label><input name="username" required value="${e(me.user.username || "")}" placeholder="เช่น beauty.pim"></div>
+              <div class="field"><label>LINE ID (สำหรับติดต่อประสานงาน) *</label><input name="line_id" required autocomplete="off" value="${e(c.line_id || "")}"></div>
+              <div class="field"><label>เบอร์โทรศัพท์ *</label><input name="phone" required value="${e(c.phone || "")}"></div>
+              <div class="field"><label>อีเมล *</label><input type="email" name="email" required value="${e(c.email || me.user.email)}"></div>
+              <div class="field full"><label>ที่อยู่สำหรับจัดส่งสินค้า *</label><textarea name="address" required>${e(c.address || "")}</textarea></div>
+            </div>
+            <button class="btn" type="submit">บันทึกข้อมูลส่วนตัว</button>
+          </form>
+        </div>
+
+        <div class="card">
+          <div class="card-head"><h3>ช่องทางออนไลน์</h3><span class="small muted">${me.channels.length} ช่องทาง</span></div>
+          ${me.channels.map((ch) => `<div class="doc-item" style="margin-bottom:6px">
+            <div style="flex:1">
+              <div class="strong small">${e(ch.channel_name)} · ${e(ch.platform_name)} ${ch.is_primary ? '<span class="badge green" style="font-size:10px;padding:1px 6px">ช่องหลัก</span>' : ""}${ch.category ? ` <span class="tag">${e(ch.category)}</span>` : ""}</div>
+              <div class="small muted">${ch.channel_url ? `<a href="${e(ch.channel_url)}" target="_blank">${e(ch.channel_url)}</a> · ` : ""}ผู้ติดตาม ${Number(ch.followers || 0).toLocaleString("th-TH")} · ยอดชมเฉลี่ย ${Number(ch.avg_views || 0).toLocaleString("th-TH")}</div>
+            </div>
+            ${ch.is_primary ? "" : `<button class="btn soft sm" data-primary-channel="${ch.id}">ตั้งเป็นช่องหลัก</button>`}
+            <button class="btn ghost sm" data-del-channel="${ch.id}">ลบ</button>
+          </div>`).join("") || `<div class="small muted" style="margin-bottom:8px">ยังไม่มีช่องทาง</div>`}
+          <div class="divider"></div>
+          <form id="channel-form">
+            <div class="form-grid">
+              <div class="field"><label>แพลตฟอร์ม *</label><select name="platform_id">${platforms.map((p) => `<option value="${p.id}">${e(p.name)}${p.url_pattern ? ` (${p.url_pattern})` : ""}</option>`).join("")}</select></div>
+              <div class="field"><label>ชื่อช่อง *</label><input name="channel_name" placeholder="@yourname" required></div>
+              <div class="field full"><label>ลิงก์ช่อง *</label><input name="channel_url" placeholder="https://www.tiktok.com/@yourname" required></div>
+              <div class="field"><label>จำนวนผู้ติดตาม *</label><input type="number" name="followers" min="0" value="0" required></div>
+              <div class="field"><label>ยอดชมเฉลี่ย/คลิป</label><input type="number" name="avg_views" min="0" value="0"></div>
+              <div class="field full"><label>หมวดหมู่เนื้อหา</label><input name="category" placeholder="เช่น ความงาม / อาหาร / ไลฟ์สไตล์"></div>
+            </div>
+            <button class="btn soft" type="submit">${icon("plus")} เพิ่มช่องทาง</button>
+          </form>
+        </div>
+      </div>
+
+      <div>
+        <div class="card">
+          <div class="card-head"><h3>ข้อมูลรับเงิน</h3></div>
+          <form id="bank-form">
+            <div class="field"><label>ธนาคาร *</label><input name="bank_name" value="${e(c.bank_name || "")}" placeholder="เช่น ธนาคารกสิกรไทย" required></div>
+            <div class="field"><label>เลขบัญชี *</label><input name="bank_account_no" value="${e(c.bank_account_no || "")}" required></div>
+            <div class="field"><label>ชื่อบัญชี *</label><input name="bank_account_name" value="${e(c.bank_account_name || "")}" required></div>
+            <div class="field"><label>เลขบัตรประชาชน / ผู้เสียภาษี</label><input name="id_card_no" value="${e(c.id_card_no || "")}"></div>
+            <button class="btn" type="submit">บันทึกข้อมูลบัญชี</button>
+          </form>
+        </div>
+        <div class="card">
+          <div class="card-head"><h3>เอกสารยืนยันตัวตน</h3></div>
+          <div style="display:grid;gap:10px">
+            ${docsBlock("book_bank", "หน้า Book Bank", "สำเนาหน้าสมุดบัญชีหรือภาพหน้าจอแอปธนาคารที่เห็นชื่อและเลขบัญชี", me.docs.book_bank || [])}
+            ${docsBlock("id_card", "สำเนาบัตรประชาชน", "รูปถ่ายหรือสแกนบัตรประชาชนด้านหน้า (ข้อมูลถูกจำกัดการเข้าถึงตาม PDPA)", me.docs.id_card || [])}
+          </div>
+        </div>
+      </div>
+    </div>`);
+
+  const payload = (extra) => ({
+    display_name: c.display_name, full_name: c.full_name, phone: c.phone, line_id: c.line_id,
+    email: c.email || me.user.email, address: c.address, bank_name: c.bank_name,
+    bank_account_no: c.bank_account_no, bank_account_name: c.bank_account_name,
+    id_card_no: c.id_card_no, ...extra,
+  });
+
+  $("#personal-form").addEventListener("submit", async (ev) => {
+    ev.preventDefault();
+    try {
+      await api("/api/me", { method: "PUT", body: payload(Object.fromEntries(new FormData(ev.target))) });
+      showToast("บันทึกข้อมูลส่วนตัวแล้ว");
+      await refreshMe();
+      render();
+    } catch (err) { showToast(err.message, "err"); }
+  });
+
+  $("#bank-form").addEventListener("submit", async (ev) => {
+    ev.preventDefault();
+    try {
+      await api("/api/me", { method: "PUT", body: payload(Object.fromEntries(new FormData(ev.target))) });
+      showToast("บันทึกข้อมูลบัญชีแล้ว");
+      await refreshMe();
+      render();
+    } catch (err) { showToast(err.message, "err"); }
+  });
+
+  $("#channel-form").addEventListener("submit", async (ev) => {
+    ev.preventDefault();
+    try {
+      await api("/api/me/channels", { method: "POST", body: Object.fromEntries(new FormData(ev.target)) });
+      showToast("เพิ่มช่องทางแล้ว");
+      await refreshMe();
+      render();
+    } catch (err) { showToast(err.message, "err"); }
+  });
+
+  $$("[data-primary-channel]").forEach((btn) => btn.addEventListener("click", async () => {
+    try {
+      await api("/api/me/channels/" + btn.dataset.primaryChannel + "/primary", { method: "PUT" });
+      showToast("ตั้งเป็นช่องทางหลักแล้ว");
+      await refreshMe();
+      render();
+    } catch (err) { showToast(err.message, "err"); }
+  }));
+
+  $$("[data-del-channel]").forEach((btn) => btn.addEventListener("click", async () => {
+    if (!confirm("ยืนยันการลบช่องทางนี้?")) return;
+    try {
+      await api("/api/me/channels/" + btn.dataset.delChannel, { method: "DELETE" });
+      await refreshMe();
+      render();
+    } catch (err) { showToast(err.message, "err"); }
+  }));
+
+  $$("[data-upload-doc]").forEach((btn) => {
+    const kind = btn.dataset.uploadDoc;
+    const input = $("#doc-" + kind);
+    btn.addEventListener("click", () => input.click());
+    input.addEventListener("change", async () => {
+      const file = input.files[0];
+      if (!file) return;
+      const prog = $("#prog-" + kind);
+      prog.style.display = "block";
+      try {
+        const up = await uploadFile(file, kind, (p) => { prog.firstElementChild.style.width = p + "%"; });
+        await api("/api/me/docs", { method: "POST", body: { kind, upload_id: up.id } });
+        showToast("อัปโหลดเอกสารแล้ว");
+        render();
+      } catch (err) {
+        showToast(err.message, "err");
+        prog.style.display = "none";
+      }
+    });
+  });
+}
+
+/* ---------------- staff pages ---------------- */
+async function pageDashboard() {
+  setContent("แดชบอร์ด", `<div class="empty">กำลังโหลด…</div>`);
+  const d = await api("/api/dashboard");
+  const s = d.stats;
+  const row = (r) => `<tr class="clickable" data-action="open-request" data-id="${r.id}">
+      <td class="mono">${e(r.code)}</td>
+      <td>${e(r.creator_name)}</td>
+      <td><div class="strong">${e(r.brand_name)}</div><div class="sub">${e(r.product_name)}</div></td>
+      <td>${badge(r.status)}${r.overdue ? ' <span class="badge red">เลยกำหนด</span>' : ""}</td>
+      <td>${fdate(r.clip_due_at)}</td>
+    </tr>`;
+
+  setContent("แดชบอร์ด", `
+    <div class="page-head"><div><h1>แดชบอร์ด</h1><p>ภาพรวมงานและเงินของทุกแบรนด์</p></div>
+      <a class="btn ghost" href="#/admin/requests">ดูคำขอทั้งหมด</a></div>
+    <div class="grid cols-4" style="margin-bottom:14px">
+      <div class="stat warn clickable" data-goto="#/admin/requests"><div class="label">รออนุมัติคำขอ</div><div class="value">${s.pendingRequests}</div></div>
+      <div class="stat clickable" data-goto="#/admin/review"><div class="label">รอตรวจคลิป</div><div class="value">${s.awaitingReview}</div></div>
+      <div class="stat clickable" data-goto="#/admin/review"><div class="label">รอตรวจลิงก์โพสต์</div><div class="value">${s.awaitingVerify}</div></div>
+      <div class="stat danger clickable" data-goto="#/admin/requests"><div class="label">เลยกำหนดส่งคลิป</div><div class="value">${s.overdue}</div></div>
+    </div>
+    <div class="grid cols-3" style="margin-bottom:14px">
+      <div class="stat danger clickable" data-goto="#/finance"><div class="label">ยอดค้างจ่าย</div><div class="value">${money(s.pendingPayouts)}</div><div class="sub">รออนุมัติ/รอโอน</div></div>
+      <div class="stat good clickable" data-goto="#/finance"><div class="label">จ่ายเดือนนี้</div><div class="value">${money(s.paidThisMonth)}</div></div>
+      <div class="stat clickable" data-goto="#/admin/creators"><div class="label">ครีเอเตอร์ / แคมเปญที่เปิด</div><div class="value">${s.totalCreators} / ${s.activeCampaigns}</div><div class="sub">${s.pendingCreators ? `รอตรวจสอบ ${s.pendingCreators} คน` : "พร้อมใช้งาน"}</div></div>
+    </div>
+    <div class="grid side">
+      <div class="card">
+        <div class="card-head"><h3>คำขอล่าสุด</h3><a class="small" href="#/admin/requests">ทั้งหมด</a></div>
+        <div class="table-wrap"><table class="data">
+          <tr><th>เลขที่</th><th>ครีเอเตอร์</th><th>แบรนด์ / สินค้า</th><th>สถานะ</th><th>กำหนดส่ง</th></tr>
+          ${d.recent.map(row).join("") || `<tr><td colspan="5"><div class="empty">ยังไม่มีคำขอ</div></td></tr>`}
+        </table></div>
+      </div>
+      <div>
+        <div class="card">
+          <div class="card-head"><h3>งานตามแบรนด์</h3></div>
+          ${d.byBrand.map((b) => {
+            const total = d.byBrand.reduce((m, x) => Math.max(m, x.total), 1);
+            return `<div class="bar-row"><div class="top"><span>${e(b.name)}</span><span>${b.total} งาน · ผ่าน ${b.done}</span></div>
+              <div class="bar"><span style="width:${(b.total / total) * 100}%"></span></div></div>`;
+          }).join("") || `<div class="small muted">ยังไม่มีข้อมูล</div>`}
+        </div>
+        <div class="card">
+          <div class="card-head"><h3>งานเลยกำหนด (${d.overdue.length})</h3></div>
+          ${d.overdue.map((r) => `<div class="doc-item" style="margin-bottom:6px">
+            <div style="flex:1"><div class="strong small">${e(r.code)} · ${e(r.creator_name)}</div>
+            <div class="small muted">${e(r.brand_name)} · กำหนด ${fdate(r.clip_due_at)}</div></div>
+            <button class="btn sm soft" data-action="open-request" data-id="${r.id}">เปิด</button>
+          </div>`).join("") || `<div class="small muted">ไม่มีงานเลยกำหนด</div>`}
+        </div>
+      </div>
+    </div>`);
+  $$("[data-goto]").forEach((el) => el.addEventListener("click", () => (location.hash = el.dataset.goto)));
+}
+
+async function pageRequestsAdmin() {
+  setContent("คำขอสินค้า", `<div class="empty">กำลังโหลด…</div>`);
+  const list = await api("/api/requests");
+  const isAdmin = state.me.user.role === "admin";
+  let filter = "all", search = "";
+
+  const tabs = [
+    ["all", "ทั้งหมด"], ["pending", "รออนุมัติ"], ["approved", "อนุมัติแล้ว"],
+    ["shipped", "จัดส่งแล้ว"], ["received", "รับสินค้าแล้ว"],
+    ["clip_submitted", "ส่งคลิปแล้ว"], ["revision", "ต้องแก้ไข"],
+    ["posted", "รอตรวจลิงก์"], ["verified", "ตรวจผ่าน"], ["paid", "จ่ายแล้ว"], ["cancelled", "ยกเลิก"],
+  ];
+
+  const draw = () => {
+    const rows = list
+      .filter((r) => filter === "all" || r.status === filter)
+      .filter((r) => !search || `${r.code} ${r.creator_name} ${r.brand_name} ${r.product_name}`.toLowerCase().includes(search))
+      .map((r) => `<tr class="clickable" data-action="open-request" data-id="${r.id}">
+        <td class="mono">${e(r.code)}</td>
+        <td><div class="strong">${e(r.creator_name)}</div><div class="sub">${e(r.channel_name || "")} ${r.channel_platform ? "· " + e(r.channel_platform) : ""}</div></td>
+        <td><div>${e(r.brand_name)}</div><div class="sub">${e(r.product_name)}</div></td>
+        <td>${badge(r.status)}${r.overdue ? ' <span class="badge red">เลยกำหนด</span>' : ""}</td>
+        <td>${fdate(r.clip_due_at)}</td>
+        <td class="right">${r.payout ? money(r.payout.amount) : money(r.estimated_payout)}</td>
+      </tr>`).join("");
+    $("#req-rows").innerHTML = rows || `<tr><td colspan="6"><div class="empty">ไม่พบรายการ</div></td></tr>`;
+    $$("#req-tabs .chip").forEach((c) => c.classList.toggle("active", c.dataset.filter === filter));
+  };
+
+  setContent("คำขอสินค้า", `
+    <div class="page-head">
+      <div><h1>คำขอสินค้า</h1><p>ตรวจสอบ อนุมัติ และติดตามสถานะทุกคำขอ</p></div>
+      ${isAdmin ? `<button class="btn" id="btn-admin-create-req">${icon("plus")} สร้างคำขอแทนครีเอเตอร์</button>` : ""}
+    </div>
+    <div class="chips" id="req-tabs" style="margin-bottom:12px">
+      ${tabs.map(([v, l]) => `<button class="chip" data-filter="${v}">${l}</button>`).join("")}
+    </div>
+    <div class="card">
+      <div class="toolbar">
+        <div class="search"><span>${icon("search")}</span><input id="req-search" placeholder="ค้นหาเลขที่ / ครีเอเตอร์ / แบรนด์"></div>
+        <span class="small muted">ทั้งหมด ${list.length} รายการ</span>
+      </div>
+      <div class="table-wrap"><table class="data">
+        <thead><tr><th>เลขที่</th><th>ครีเอเตอร์</th><th>แบรนด์ / สินค้า</th><th>สถานะ</th><th>กำหนดส่งคลิป</th><th class="right">ค่าตอบแทน</th></tr></thead>
+        <tbody id="req-rows"></tbody>
+      </table></div>
+    </div>`);
+
+  $("#req-search").addEventListener("input", (ev) => { search = ev.target.value.toLowerCase(); draw(); });
+  $$("#req-tabs .chip").forEach((c) => c.addEventListener("click", () => { filter = c.dataset.filter; draw(); }));
+  if (isAdmin) {
+    $("#btn-admin-create-req").addEventListener("click", openAdminCreateRequestModal);
+  }
+  draw();
+}
+
+async function openAdminCreateRequestModal() {
+  const [creators, campaigns] = await Promise.all([api("/api/creators"), api("/api/campaigns")]);
+  const openCamps = campaigns.filter((c) => c.status === "open");
+  const allProducts = openCamps.flatMap((c) => (c.products || []).filter((p) => p.is_active && p.stock > 0).map((p) => ({
+    ...p,
+    label: `${c.brand_name} — ${c.name} — ${p.name} (คงเหลือ ${p.stock})`,
+  })));
+
+  const modal = openModal({
+    title: "สร้างคำขอสินค้าแทนครีเอเตอร์",
+    sub: "แอดมินสร้างคำขอเข้าระบบให้ครีเอเตอร์",
+    body: `<form id="adm-req-f">
+      <div class="field"><label>ครีเอเตอร์ *</label>
+        <select name="creator_id" required>
+          ${creators.map((c) => `<option value="${c.id}">${e(c.display_name)} (${e(c.full_name || c.email)})</option>`).join("")}
+        </select>
+      </div>
+      <div class="field"><label>สินค้า *</label>
+        <select name="product_id" required>
+          ${allProducts.map((p) => `<option value="${p.id}">${e(p.label)}</option>`).join("")}
+        </select>
+      </div>
+      <div class="field"><label>จำนวนคลิป</label><input type="number" name="clip_count" min="1" value="1" required></div>
+      <div class="field"><label>หมายเหตุ</label><textarea name="note" placeholder="ระบุรายละเอียดบรีฟหรือหมายเหตุ"></textarea></div>
+    </form>`,
+    foot: `<button class="btn ghost" data-close>ยกเลิก</button><button class="btn" id="adm-req-save">สร้างคำขอ</button>`,
+  });
+  $("#adm-req-save", modal).addEventListener("click", async () => {
+    const body = Object.fromEntries(new FormData($("#adm-req-f", modal)));
+    try {
+      await api("/api/requests", { method: "POST", body });
+      showToast("สร้างคำขอสินค้าเรียบร้อยแล้ว");
+      closeModal();
+      render();
+    } catch (err) { showToast(err.message, "err"); }
+  });
+}
+
+async function pageReview() {
+  setContent("ตรวจงาน", `<div class="empty">กำลังโหลด…</div>`);
+  const [clipReqs, postedReqs] = await Promise.all([
+    api("/api/requests?status=clip_submitted"),
+    api("/api/requests?status=posted"),
+  ]);
+  const clipList = clipReqs.filter((r) => r.clips.some((c) => c.status === "submitted"));
+  const isAdmin = state.me.user.role === "admin";
+
+  const waitHours = (iso) => {
+    if (!iso) return 0;
+    return Math.max(0, Math.round((Date.now() - new Date(iso).getTime()) / 3600000));
+  };
+
+  setContent("ตรวจงาน", `
+    <div class="page-head"><div><h1>ตรวจงาน</h1><p>คิวตรวจคลิปและลิงก์โพสต์ พร้อม SLA 2 วันทำการ (48 ชม.)</p></div></div>
+    <div class="grid side">
+      <div class="card">
+        <div class="card-head"><h3>คลิปรอตรวจ (${clipList.length})</h3></div>
+        ${clipList.map((r) => {
+          const clip = r.clips.find((c) => c.status === "submitted");
+          const hrs = waitHours(clip.created_at);
+          const slaWarn = hrs >= 48;
+          return `<div class="doc-item" style="margin-bottom:8px;align-items:flex-start;${slaWarn ? "border-color:#fca5a5;background:#fef2f2" : ""}">
+            <div style="flex:1">
+              <div class="strong">${e(r.code)} · ${e(r.creator_name)} ${slaWarn ? `<span class="badge red">เกิน SLA (${hrs} ชม.)</span>` : `<span class="tag">รอ ${hrs} ชม.</span>`}</div>
+              <div class="small muted">${e(r.brand_name)} · ${e(r.product_name)} · เวอร์ชัน ${clip.version}</div>
+              <div class="small muted">${e(clip.caption || "ไม่มีแคปชัน")}</div>
+              ${clip.video_url ? `<a class="small" href="${e(clip.video_url)}" target="_blank">เปิดลิงก์คลิป</a>` : clip.video_file_name ? `<a class="small" href="/api/files/${clip.video_file_id}" target="_blank">ไฟล์: ${e(clip.video_file_name)}</a>` : ""}
+            </div>
+            ${isAdmin ? `<button class="btn sm" data-action="review-clip" data-clip="${clip.id}" data-req="${r.id}">ตรวจคลิป</button>` : ""}
+          </div>`;
+        }).join("") || `<div class="empty">ไม่มีคลิปรอตรวจ</div>`}
+      </div>
+      <div class="card">
+        <div class="card-head"><h3>ลิงก์โพสต์รอตรวจ (${postedReqs.length})</h3></div>
+        ${postedReqs.map((r) => {
+          const clip = r.clips.find((c) => c.posted_url) || {};
+          const hrs = waitHours(clip.posted_at || r.updated_at);
+          const slaWarn = hrs >= 48;
+          return `<div class="doc-item" style="margin-bottom:8px;align-items:flex-start;${slaWarn ? "border-color:#fca5a5;background:#fef2f2" : ""}">
+            <div style="flex:1">
+              <div class="strong">${e(r.code)} · ${e(r.creator_name)} ${slaWarn ? `<span class="badge red">เกิน SLA (${hrs} ชม.)</span>` : `<span class="tag">รอ ${hrs} ชม.</span>`}</div>
+              <div class="small muted">${e(r.brand_name)} · โพสต์เมื่อ ${fdate(clip.posted_at)} ${r.sales_amount ? `· ยอดขายแจ้ง ${money(r.sales_amount)}` : ""}</div>
+              <div class="small">
+                ${clip.posted_url ? `<a href="${e(clip.posted_url)}" target="_blank">เปิดลิงก์โพสต์จริง</a>` : ""}
+                ${clip.screenshot_id ? ` · <a href="/api/files/${clip.screenshot_id}" target="_blank">ดูภาพแคปหน้าจอ</a>` : ""}
+              </div>
+            </div>
+            ${isAdmin ? `<button class="btn sm" data-action="verify-request" data-id="${r.id}">ตรวจลิงก์</button>` : ""}
+          </div>`;
+        }).join("") || `<div class="empty">ไม่มีลิงก์รอตรวจ</div>`}
+      </div>
+    </div>`);
+
+  $$("[data-action=review-clip]").forEach((btn) => btn.addEventListener("click", () => {
+    const req = [...clipReqs].find((r) => String(r.id) === btn.dataset.req);
+    openReviewClipModal(req, Number(btn.dataset.clip));
+  }));
+  $$("[data-action=verify-request]").forEach((btn) => btn.addEventListener("click", () => {
+    const req = [...postedReqs].find((r) => String(r.id) === btn.dataset.id);
+    openVerifyModal(req || { id: Number(btn.dataset.id) });
+  }));
+}
+
+async function pageFinance() {
+  setContent("การเงิน", `<div class="empty">กำลังโหลด…</div>`);
+  const [list, dash] = await Promise.all([api("/api/payouts"), api("/api/dashboard")]);
+  const s = dash.stats;
+  const canPay = ["admin", "finance"].includes(state.me.user.role);
+  const overdueCount = list.filter((p) => p.overdue).length;
+  let filter = "all";
+
+  const draw = () => {
+    const filtered = list.filter((p) => filter === "all" || (filter === "overdue" ? p.overdue : p.status === filter));
+    $("#fin-rows").innerHTML = filtered.map((p) => `<tr>
+      <td class="mono">${e(p.code)}</td>
+      <td><div class="strong">${e(p.creator_name)}</div><div class="sub">${e(p.bank_name || "ยังไม่ระบุธนาคาร")} ${e(p.bank_account_no || "")}</div></td>
+      <td><div>${e(p.request_code || "รายการพิเศษ")}</div><div class="sub">${e(p.brand_name || p.note || "")}</div></td>
+      <td>${e(PAYOUT_TYPE_LABEL[p.type] || p.type)}</td>
+      <td class="right strong">${money(p.amount)}</td>
+      <td>${fdate(p.due_date)}${p.overdue ? ' <span class="badge red">เลยกำหนด</span>' : ""}</td>
+      <td>${p.status === "paid" ? '<span class="badge green">จ่ายแล้ว</span>' : p.status === "approved" ? '<span class="badge blue">อนุมัติแล้ว</span>' : p.status === "cancelled" ? '<span class="badge red">ยกเลิก</span>' : '<span class="badge amber">รออนุมัติ/รอจ่าย</span>'}</td>
+      <td class="right">
+        ${canPay && ["pending", "approved"].includes(p.status) ? `
+          ${p.status === "pending" ? `<button class="btn soft sm" data-action="approve-pay" data-id="${p.id}">อนุมัติ</button>` : ""}
+          <button class="btn sm" data-action="pay" data-id="${p.id}">บันทึกจ่าย</button>
+          <button class="btn ghost sm" data-action="cancel-pay" data-id="${p.id}">ยกเลิก</button>
+        ` : p.slip_url ? `<a class="small" href="${p.slip_url}" target="_blank">ดูสลิป</a>` : p.ref_no ? `<span class="small mono">${e(p.ref_no)}</span>` : "—"}
+      </td>
+    </tr>`).join("") || `<tr><td colspan="8"><div class="empty">ไม่พบรายการจ่ายเงิน</div></td></tr>`;
+
+    $$("#fin-tabs .chip").forEach((c) => c.classList.toggle("active", c.dataset.filter === filter));
+    $$("[data-action=pay]").forEach((btn) => btn.addEventListener("click", () => {
+      const p = list.find((x) => String(x.id) === btn.dataset.id);
+      openPayModal(p);
+    }));
+    $$("[data-action=approve-pay]").forEach((btn) => btn.addEventListener("click", async () => {
+      try {
+        await api(`/api/payouts/${btn.dataset.id}/actions`, { method: "POST", body: { action: "approve" } });
+        showToast("อนุมัติรายการจ่ายแล้ว");
+        render();
+      } catch (err) { showToast(err.message, "err"); }
+    }));
+    $$("[data-action=cancel-pay]").forEach((btn) => btn.addEventListener("click", async () => {
+      const reason = prompt("ระบุเหตุผลในการยกเลิกรายการจ่าย:");
+      if (!reason) return;
+      try {
+        await api(`/api/payouts/${btn.dataset.id}/actions`, { method: "POST", body: { action: "cancel", reason } });
+        showToast("ยกเลิกรายการจ่ายแล้ว");
+        render();
+      } catch (err) { showToast(err.message, "err"); }
+    }));
+  };
+
+  setContent("การเงิน", `
+    <div class="page-head">
+      <div><h1>การเงิน</h1><p>ตรวจสอบ อนุมัติ และบันทึกการโอนเงินให้ครีเอเตอร์</p></div>
+      <div class="row">
+        <button class="btn ghost" id="btn-export-payouts">ส่งออก CSV</button>
+        ${canPay ? `<button class="btn" id="btn-add-payout">${icon("plus")} เพิ่มโบนัส / ปรับยอด</button>` : ""}
+      </div>
+    </div>
+    <div class="grid cols-3" style="margin-bottom:14px">
+      <div class="stat danger"><div class="label">ยอดค้างจ่าย</div><div class="value">${money(s.pendingPayouts)}</div></div>
+      <div class="stat good"><div class="label">จ่ายแล้วเดือนนี้</div><div class="value">${money(s.paidThisMonth)}</div></div>
+      <div class="stat ${overdueCount ? "warn" : ""}"><div class="label">รายการทั้งหมด / เลยกำหนดจ่าย</div><div class="value">${list.length} / ${overdueCount}</div></div>
+    </div>
+    <div class="chips" id="fin-tabs" style="margin-bottom:12px">
+      <button class="chip active" data-filter="all">ทั้งหมด</button>
+      <button class="chip" data-filter="pending">รออนุมัติ</button>
+      <button class="chip" data-filter="approved">อนุมัติแล้ว (รอโอน)</button>
+      <button class="chip" data-filter="paid">จ่ายแล้ว</button>
+      <button class="chip" data-filter="overdue">เลยกำหนดจ่าย</button>
+      <button class="chip" data-filter="cancelled">ยกเลิก</button>
+    </div>
+    <div class="card"><div class="table-wrap"><table class="data">
+      <thead><tr><th>เลขที่</th><th>ครีเอเตอร์ / บัญชี</th><th>งาน / รายละเอียด</th><th>ประเภท</th><th class="right">ยอด</th><th>กำหนดจ่าย</th><th>สถานะ</th><th class="right">จัดการ</th></tr></thead>
+      <tbody id="fin-rows"></tbody>
+    </table></div></div>`);
+
+  $$("#fin-tabs .chip").forEach((c) => c.addEventListener("click", () => { filter = c.dataset.filter; draw(); }));
+  $("#btn-export-payouts").addEventListener("click", () => {
+    const rows = [
+      ["เลขที่จ่าย", "ครีเอเตอร์", "ธนาคาร", "เลขบัญชี", "ชื่อบัญชี", "รหัสงาน", "แบรนด์", "ประเภท", "จำนวนเงิน", "กำหนดจ่าย", "วันที่จ่ายจริง", "สถานะ", "เลขอ้างอิง"],
+      ...list.map((p) => [
+        p.code, p.creator_name, p.bank_name || "", p.bank_account_no || "", p.bank_account_name || "",
+        p.request_code || "", p.brand_name || "", PAYOUT_TYPE_LABEL[p.type] || p.type,
+        p.amount, p.due_date || "", p.paid_at || "", p.status, p.ref_no || "",
+      ]),
+    ];
+    downloadCsv("cms-payouts.csv", rows);
+  });
+  if (canPay) {
+    $("#btn-add-payout").addEventListener("click", openAddPayoutModal);
+  }
+  draw();
+}
+
+async function openAddPayoutModal() {
+  const creators = await api("/api/creators");
+  const modal = openModal({
+    title: "เพิ่มรายการโบนัส / ปรับปรุงยอด",
+    sub: "สร้างรายการจ่ายพิเศษนอกเหนือจากที่คำนวณอัตโนมัติ",
+    body: `<form id="add-pay-f">
+      <div class="field"><label>ครีเอเตอร์ *</label>
+        <select name="creator_id" required>
+          ${creators.map((c) => `<option value="${c.id}">${e(c.display_name)} (${e(c.full_name || c.email)})</option>`).join("")}
+        </select>
+      </div>
+      <div class="form-grid">
+        <div class="field"><label>ประเภทรายการ</label>
+          <select name="type">
+            <option value="bonus">โบนัสพิเศษ (Bonus)</option>
+            <option value="adjustment">ปรับปรุงยอด (Adjustment)</option>
+          </select>
+        </div>
+        <div class="field"><label>จำนวนเงิน (บาท) *</label><input type="number" name="amount" step="0.01" required placeholder="เช่น 500"></div>
+        <div class="field"><label>กำหนดจ่าย</label><input type="date" name="due_date" value="${new Date(Date.now() + 7 * 86400000).toISOString().slice(0, 10)}"></div>
+      </div>
+      <div class="field"><label>เหตุผล / หมายเหตุ *</label><textarea name="note" required placeholder="เช่น โบนัสคลิปยอดวิวทะลุ 100k"></textarea></div>
+    </form>`,
+    foot: `<button class="btn ghost" data-close>ยกเลิก</button><button class="btn" id="add-pay-save">บันทึกรายการ</button>`,
+  });
+  $("#add-pay-save", modal).addEventListener("click", async () => {
+    const body = Object.fromEntries(new FormData($("#add-pay-f", modal)));
+    if (!body.amount || !body.note) return showToast("กรุณากรอกจำนวนเงินและเหตุผล", "err");
+    try {
+      await api("/api/payouts", { method: "POST", body });
+      showToast("สร้างรายการจ่ายพิเศษแล้ว");
+      closeModal();
+      render();
+    } catch (err) { showToast(err.message, "err"); }
+  });
+}
+
+async function pageCreators() {
+  setContent("ครีเอเตอร์", `<div class="empty">กำลังโหลด…</div>`);
+  let list = await api("/api/creators");
+  let search = "";
+
+  const draw = () => {
+    const rows = list.filter((c) => !search || `${c.display_name} ${c.full_name} ${c.username || ""} ${c.email} ${c.phone} ${c.line_id}`.toLowerCase().includes(search))
+      .map((c) => `<tr class="clickable" data-creator="${c.id}">
+        <td><div class="strong">${e(c.display_name)}</div><div class="sub">${e(c.full_name || "")}</div></td>
+        <td><div class="mono strong">${e(c.username || "—")}</div><div class="sub">${e(c.email)}</div></td>
+        <td>${e(c.phone || "—")}<div class="sub">LINE: ${e(c.line_id || "—")}</div></td>
+        <td>${c.channels} ช่องทาง<div class="sub">${c.requests} งาน</div></td>
+        <td>${c.status === "active" ? '<span class="badge green">ใช้งาน</span>' : c.status === "suspended" ? '<span class="badge red">ระงับ</span>' : '<span class="badge amber">รอตรวจสอบ</span>'}</td>
+      </tr>`).join("");
+    $("#creator-rows").innerHTML = rows || `<tr><td colspan="5"><div class="empty">ไม่พบครีเอเตอร์</div></td></tr>`;
+    $$("[data-creator]").forEach((tr) => tr.addEventListener("click", () => openCreatorModal(Number(tr.dataset.creator))));
+  };
+
+  setContent("ครีเอเตอร์", `
+    <div class="page-head"><div><h1>ครีเอเตอร์</h1><p>ข้อมูลติดต่อ ช่องทาง และเอกสารยืนยันตัวตน (คลิกที่รายชื่อเพื่อดูรายละเอียด/อนุมัติ)</p></div></div>
+    <div class="card">
+      <div class="toolbar">
+        <div class="search"><span>${icon("search")}</span><input id="c-search" placeholder="ค้นหาชื่อ / Username ID / อีเมล / เบอร์โทร / LINE"></div>
+        <span class="small muted">ทั้งหมด ${list.length} คน</span>
+      </div>
+      <div class="table-wrap"><table class="data">
+        <thead><tr><th>ชื่อ</th><th>Username ID / อีเมล</th><th>ติดต่อ (โทร / LINE)</th><th>ช่องทาง</th><th>สถานะ</th></tr></thead>
+        <tbody id="creator-rows"></tbody>
+      </table></div>
+    </div>`);
+  $("#c-search").addEventListener("input", (ev) => { search = ev.target.value.toLowerCase(); draw(); });
+  draw();
+}
+
+async function pageBrands() {
+  setContent("แบรนด์และแคมเปญ", `<div class="empty">กำลังโหลด…</div>`);
+  const [brands, campaigns, platforms] = await Promise.all([
+    api("/api/brands?includeInactive=1"),
+    api("/api/campaigns"),
+    api("/api/platforms?includeInactive=1"),
+  ]);
+  const isAdmin = state.me.user.role === "admin";
+
+  setContent("แบรนด์และแคมเปญ", `
+    <div class="page-head">
+      <div><h1>แบรนด์ แคมเปญ และแพลตฟอร์ม (Master Data)</h1><p>เพิ่มหรือแก้ไขแบรนด์ แคมเปญ สินค้า และแพลตฟอร์มได้ทันทีโดยไม่ต้องแก้โค้ด</p></div>
+      ${isAdmin ? `<div class="row">
+        <button class="btn ghost" data-action="add-platform">${icon("plus")} เพิ่มแพลตฟอร์ม</button>
+        <button class="btn" data-action="add-brand">${icon("plus")} เพิ่มแบรนด์</button>
+      </div>` : ""}
+    </div>
+    <div style="display:grid;gap:14px">
+      ${brands.map((b) => {
+        const mine = campaigns.filter((c) => c.brand_id === b.id);
+        return `<div class="card">
+          <div class="card-head">
+            <div>
+              <h3>${e(b.name)} ${b.is_active ? '<span class="badge green">เปิดใช้งาน</span>' : '<span class="badge gray">ปิดใช้งาน</span>'}</h3>
+              <div class="small muted">${e(b.category || "ไม่ระบุหมวด")} · ${e(b.contact_person || "")} ${b.contact_info ? "· " + e(b.contact_info) : ""}</div>
+            </div>
+            ${isAdmin ? `<div class="row">
+              <button class="btn soft sm" data-action="add-campaign" data-brand="${b.id}">${icon("plus")} แคมเปญ</button>
+              <button class="btn ghost sm" data-action="edit-brand" data-id="${b.id}">แก้ไขแบรนด์</button>
+              <button class="btn ghost sm" data-action="toggle-brand" data-id="${b.id}" data-active="${b.is_active}">${b.is_active ? "ปิดใช้งาน" : "เปิดใช้งาน"}</button>
+            </div>` : ""}
+          </div>
+          ${mine.map((c) => `<details open style="border:1px solid var(--line);border-radius:9px;padding:9px 12px;margin-bottom:7px">
+            <summary style="cursor:pointer;font-size:13.5px">
+              <b>${e(c.name)}</b> ${c.status === "open" ? '<span class="badge blue">เปิดรับ</span>' : '<span class="badge gray">ปิดรับ</span>'}
+              <span class="small muted"> · ${c.start_date || ""} ถึง ${c.end_date || ""} · ${formatCommission(c)} · ${c.requestCount}${c.max_creators ? "/" + c.max_creators : ""} คำขอ</span>
+            </summary>
+            <div style="margin-top:9px">
+              <div class="row" style="justify-content:space-between;margin-bottom:7px">
+                <div class="small muted">${e(c.description || "ไม่มีรายละเอียดบรีฟ")}</div>
+                ${isAdmin ? `<button class="btn ghost sm" data-action="edit-campaign" data-id="${c.id}">แก้ไขแคมเปญ</button>` : ""}
+              </div>
+              <table class="data"><tr><th>สินค้า</th><th>SKU</th><th class="right">ราคา</th><th class="right">สต็อก</th><th class="right">สถานะ</th>${isAdmin ? '<th class="right">จัดการ</th>' : ""}</tr>
+                ${c.products.map((p) => `<tr>
+                  <td>${e(p.name)}</td><td class="mono">${e(p.sku || "-")}</td>
+                  <td class="right">${money(p.price)}</td><td class="right ${p.stock <= 5 ? "strong" : ""}" style="${p.stock <= 5 ? "color:#b91c1c" : ""}">${p.stock}</td>
+                  <td class="right">${p.is_active ? '<span class="badge green">เปิด</span>' : '<span class="badge gray">ปิด</span>'}</td>
+                  ${isAdmin ? `<td class="right"><button class="btn ghost sm" data-action="edit-product" data-campaign="${c.id}" data-id="${p.id}">แก้ไข</button></td>` : ""}
+                </tr>`).join("")}
+              </table>
+              ${isAdmin ? `<div style="margin-top:8px"><button class="btn soft sm" data-action="add-product" data-campaign="${c.id}">${icon("plus")} เพิ่มสินค้า</button></div>` : ""}
+            </div>
+          </details>`).join("") || `<div class="small muted">ยังไม่มีแคมเปญ</div>`}
+        </div>`;
+      }).join("")}
+
+      <div class="card">
+        <div class="card-head">
+          <div><h3>แพลตฟอร์มออนไลน์ (${platforms.length})</h3><div class="small muted">ใช้เป็นตัวเลือกช่องทางของครีเอเตอร์และตรวจรูปแบบลิงก์</div></div>
+          ${isAdmin ? `<button class="btn soft sm" data-action="add-platform">${icon("plus")} เพิ่มแพลตฟอร์ม</button>` : ""}
+        </div>
+        <table class="data">
+          <tr><th>ลำดับ</th><th>ชื่อแพลตฟอร์ม</th><th>รูปแบบโดเมนลิงก์ (URL Pattern)</th><th>สถานะ</th>${isAdmin ? '<th class="right">จัดการ</th>' : ""}</tr>
+          ${platforms.map((pl) => `<tr>
+            <td>${pl.sort_order}</td>
+            <td class="strong">${e(pl.name)}</td>
+            <td class="mono">${e(pl.url_pattern || "—")}</td>
+            <td>${pl.is_active ? '<span class="badge green">เปิดใช้งาน</span>' : '<span class="badge gray">ปิด</span>'}</td>
+            ${isAdmin ? `<td class="right"><button class="btn ghost sm" data-action="toggle-platform" data-id="${pl.id}" data-active="${pl.is_active}">${pl.is_active ? "ปิด" : "เปิด"}</button></td>` : ""}
+          </tr>`).join("")}
+        </table>
+      </div>
+    </div>`);
+
+  if (!isAdmin) return;
+  $$("[data-action=add-brand]").forEach((b) => b.addEventListener("click", () => openBrandModal()));
+  $$("[data-action=edit-brand]").forEach((b) => b.addEventListener("click", () => {
+    const br = brands.find((x) => String(x.id) === b.dataset.id);
+    openBrandModal(br);
+  }));
+  $$("[data-action=add-campaign]").forEach((b) => b.addEventListener("click", () => openCampaignModal(Number(b.dataset.brand))));
+  $$("[data-action=edit-campaign]").forEach((b) => b.addEventListener("click", () => {
+    const cp = campaigns.find((x) => String(x.id) === b.dataset.id);
+    openCampaignModal(cp.brand_id, cp);
+  }));
+  $$("[data-action=add-product]").forEach((b) => b.addEventListener("click", () => openProductModal(Number(b.dataset.campaign))));
+  $$("[data-action=edit-product]").forEach((b) => b.addEventListener("click", () => {
+    const cp = campaigns.find((x) => String(x.id) === b.dataset.campaign);
+    const pr = (cp ? cp.products : []).find((x) => String(x.id) === b.dataset.id);
+    openProductModal(Number(b.dataset.campaign), pr);
+  }));
+  $$("[data-action=toggle-brand]").forEach((b) => b.addEventListener("click", async () => {
+    try {
+      await api("/api/brands/" + b.dataset.id, { method: "PUT", body: { is_active: b.dataset.active !== "1" } });
+      showToast("อัปเดตสถานะแบรนด์แล้ว");
+      render();
+    } catch (err) { showToast(err.message, "err"); }
+  }));
+  $$("[data-action=add-platform]").forEach((b) => b.addEventListener("click", openAddPlatformModal));
+  $$("[data-action=toggle-platform]").forEach((b) => b.addEventListener("click", async () => {
+    try {
+      await api("/api/platforms/" + b.dataset.id, { method: "PUT", body: { is_active: b.dataset.active !== "1" } });
+      showToast("อัปเดตสถานะแพลตฟอร์มแล้ว");
+      render();
+    } catch (err) { showToast(err.message, "err"); }
+  }));
+}
+
+async function pageReports() {
+  setContent("รายงาน", `<div class="empty">กำลังโหลด…</div>`);
+  const r = await api("/api/reports");
+  state.data.reports = r;
+
+  setContent("รายงาน", `
+    <div class="page-head"><div><h1>รายงาน</h1><p>สรุปผลงานและยอดจ่ายตามแบรนด์ ครีเอเตอร์ และเดือน</p></div></div>
+    <div class="grid cols-4" style="margin-bottom:14px">
+      <div class="stat"><div class="label">คำขอทั้งหมด</div><div class="value">${r.totals.requests}</div></div>
+      <div class="stat good"><div class="label">ตรวจผ่าน / จ่ายแล้ว</div><div class="value">${r.totals.verified}</div></div>
+      <div class="stat good"><div class="label">ยอดจ่ายสะสม</div><div class="value">${money(r.totals.paidTotal)}</div></div>
+      <div class="stat danger"><div class="label">ยอดค้างจ่าย</div><div class="value">${money(r.totals.pendingTotal)}</div></div>
+    </div>
+    <div class="grid cols-2">
+      <div class="card">
+        <div class="card-head"><h3>ตามแบรนด์</h3><button class="btn ghost sm" data-csv="brand">ส่งออก CSV</button></div>
+        <table class="data"><tr><th>แบรนด์</th><th class="right">คำขอ</th><th class="right">ผ่าน</th><th class="right">จ่ายแล้ว (บาท)</th></tr>
+          ${r.byBrand.map((b) => `<tr><td>${e(b.brand)}</td><td class="right">${b.requests}</td><td class="right">${b.verified}</td><td class="right">${Number(b.paid).toLocaleString("th-TH")}</td></tr>`).join("")}
+        </table>
+      </div>
+      <div class="card">
+        <div class="card-head"><h3>ตามครีเอเตอร์</h3><button class="btn ghost sm" data-csv="creator">ส่งออก CSV</button></div>
+        <table class="data"><tr><th>ครีเอเตอร์</th><th class="right">คำขอ</th><th class="right">ผ่าน</th><th class="right">จ่ายแล้ว (บาท)</th></tr>
+          ${r.byCreator.map((c) => `<tr><td>${e(c.creator || "-")}</td><td class="right">${c.requests}</td><td class="right">${c.verified}</td><td class="right">${Number(c.paid).toLocaleString("th-TH")}</td></tr>`).join("")}
+        </table>
+      </div>
+    </div>
+    <div class="card">
+      <div class="card-head"><h3>การจ่ายรายเดือน</h3><button class="btn ghost sm" data-csv="month">ส่งออก CSV</button></div>
+      <table class="data"><tr><th>เดือน</th><th class="right">จำนวนรายการ</th><th class="right">ยอดรวม (บาท)</th></tr>
+        ${r.byMonth.map((m) => `<tr><td>${e(m.month || "-")}</td><td class="right">${m.payments}</td><td class="right">${Number(m.total).toLocaleString("th-TH")}</td></tr>`).join("") || `<tr><td colspan="3"><div class="empty">ยังไม่มีข้อมูล</div></td></tr>`}
+      </table>
+    </div>`);
+
+  $$("[data-csv]").forEach((btn) => btn.addEventListener("click", () => {
+    const map = {
+      brand: [["แบรนด์", "คำขอ", "ผ่าน", "จ่าย"], r.byBrand.map((b) => [b.brand, b.requests, b.verified, b.paid])],
+      creator: [["ครีเอเตอร์", "คำขอ", "ผ่าน", "จ่าย"], r.byCreator.map((c) => [c.creator, c.requests, c.verified, c.paid])],
+      month: [["เดือน", "รายการ", "ยอดรวม"], r.byMonth.map((m) => [m.month, m.payments, m.total])],
+    }[btn.dataset.csv];
+    downloadCsv(`cms-report-${btn.dataset.csv}.csv`, map);
+  }));
+}
+
+async function pageActivity() {
+  setContent("ประวัติการใช้งาน", `<div class="empty">กำลังโหลด…</div>`);
+  const list = await api("/api/activity");
+  setContent("ประวัติการใช้งาน", `
+    <div class="page-head"><div><h1>ประวัติการใช้งาน (Audit Log)</h1><p>บันทึกการกระทำทั้งหมดเพื่อการตรวจสอบย้อนหลัง</p></div></div>
+    <div class="card"><div class="table-wrap"><table class="data">
+      <tr><th>เวลา</th><th>ผู้ใช้</th><th>การกระทำ</th><th>ข้อมูล</th></tr>
+      ${list.map((a) => `<tr>
+        <td class="small">${fdatetime(a.created_at)}</td>
+        <td>${e(a.user_name || "ระบบ")}</td>
+        <td class="mono">${e(a.action)}</td>
+        <td class="small muted">${e((a.entity || "") + (a.entity_id ? " #" + a.entity_id : ""))} ${e((a.detail || "").slice(0, 120))}</td>
+      </tr>`).join("")}
+    </table></div></div>`);
+}
+
+async function pageSettings() {
+  setContent("ตั้งค่าและผู้ใช้", `<div class="empty">กำลังโหลด…</div>`);
+  const [users, backups] = await Promise.all([api("/api/users"), api("/api/backups")]);
+
+  setContent("ตั้งค่าและผู้ใช้", `
+    <div class="page-head">
+      <div><h1>ตั้งค่าและจัดการผู้ใช้</h1><p>จัดการบัญชีผู้ใช้งานตามบทบาท (Admin / Finance / Viewer / Creator) และการสำรองฐานข้อมูล</p></div>
+      <div class="row">
+        <button class="btn ghost" id="btn-backup-now">💾 สำรองฐานข้อมูลทันที</button>
+        <button class="btn" id="btn-add-user">${icon("plus")} เพิ่มผู้ใช้งาน</button>
+      </div>
+    </div>
+    <div class="grid side">
+      <div class="card">
+        <div class="card-head"><h3>บัญชีผู้ใช้งานในระบบ (${users.length})</h3></div>
+        <div class="table-wrap"><table class="data">
+          <tr><th>ชื่อ</th><th>Username ID</th><th>อีเมล</th><th>บทบาท</th><th>สถานะ</th><th>เข้าใช้ล่าสุด</th><th class="right">จัดการ</th></tr>
+          ${users.map((u) => `<tr>
+            <td class="strong">${e(u.name)}</td>
+            <td class="mono">${e(u.username || "—")}</td>
+            <td>${e(u.email)}</td>
+            <td><span class="tag">${e(ROLE_LABEL[u.role] || u.role)}</span></td>
+            <td>${u.status === "active" ? '<span class="badge green">ใช้งาน</span>' : '<span class="badge red">ระงับ</span>'}</td>
+            <td class="small muted">${fdatetime(u.last_login_at)}</td>
+            <td class="right"><button class="btn ghost sm" data-edit-user="${u.id}">แก้ไข</button></td>
+          </tr>`).join("")}
+        </table></div>
+      </div>
+      <div class="card">
+        <div class="card-head"><h3>ไฟล์สำรองฐานข้อมูล (${backups.length})</h3></div>
+        <div class="small muted" style="margin-bottom:8px">เก็บไว้ในโฟลเดอร์ <code>app/backups/</code></div>
+        ${backups.map((b) => `<div class="doc-item" style="margin-bottom:6px">
+          <div style="flex:1">
+            <div class="mono small strong">${e(b.name)}</div>
+            <div class="small muted">${fdatetime(b.created_at)} · ${(b.size / 1024).toFixed(1)} KB</div>
+          </div>
+        </div>`).join("") || `<div class="small muted">ยังไม่มีไฟล์สำรอง กดปุ่ม "สำรองฐานข้อมูลทันที" ด้านบน</div>`}
+      </div>
+    </div>`);
+
+  $("#btn-backup-now").addEventListener("click", async () => {
+    try {
+      const b = await api("/api/backups", { method: "POST" });
+      showToast(`สำรองข้อมูลสำเร็จ: ${b.name}`);
+      render();
+    } catch (err) { showToast(err.message, "err"); }
+  });
+
+  $("#btn-add-user").addEventListener("click", () => openUserModal());
+  $$("[data-edit-user]").forEach((btn) => btn.addEventListener("click", () => {
+    const u = users.find((x) => String(x.id) === btn.dataset.editUser);
+    openUserModal(u);
+  }));
+}
+
+function openUserModal(user = null) {
+  const modal = openModal({
+    title: user ? `แก้ไขผู้ใช้งาน: ${user.name}` : "เพิ่มผู้ใช้งานใหม่",
+    body: `<form id="uf">
+      <div class="field"><label>ชื่อที่แสดง *</label><input name="name" required value="${e(user ? user.name : "")}"></div>
+      <div class="field"><label>Username ID (สำหรับเข้าสู่ระบบ) *</label><input name="username" required value="${e(user ? user.username || "" : "")}" placeholder="เช่น staff01"></div>
+      ${user ? "" : `<div class="field"><label>อีเมล *</label><input type="email" name="email" required placeholder="staff@cms.local"></div>`}
+      <div class="form-grid">
+        <div class="field"><label>บทบาท (Role)</label>
+          <select name="role">
+            ${["admin", "finance", "viewer", "creator"].map((r) => `<option value="${r}" ${user && user.role === r ? "selected" : ""}>${ROLE_LABEL[r]} (${r})</option>`).join("")}
+          </select>
+        </div>
+        ${user ? `<div class="field"><label>สถานะ</label>
+          <select name="status">
+            <option value="active" ${user.status === "active" ? "selected" : ""}>ใช้งาน (active)</option>
+            <option value="suspended" ${user.status === "suspended" ? "selected" : ""}>ระงับ (suspended)</option>
+          </select>
+        </div>` : ""}
+      </div>
+      <div class="field"><label>${user ? "ตั้งรหัสผ่านใหม่ (เว้นว่างหากไม่เปลี่ยน)" : "รหัสผ่าน (อย่างน้อย 8 ตัวอักษร) *"}</label>
+        <input type="password" name="password" minlength="8" ${user ? "" : "required"} placeholder="••••••••">
+      </div>
+    </form>`,
+    foot: `<button class="btn ghost" data-close>ยกเลิก</button><button class="btn" id="us">บันทึก</button>`,
+  });
+  $("#us", modal).addEventListener("click", async () => {
+    const body = Object.fromEntries(new FormData($("#uf", modal)));
+    try {
+      if (user) {
+        await api("/api/users/" + user.id, { method: "PUT", body });
+        showToast("อัปเดตข้อมูลผู้ใช้แล้ว");
+      } else {
+        await api("/api/users", { method: "POST", body });
+        showToast("เพิ่มผู้ใช้งานใหม่แล้ว");
+      }
+      closeModal();
+      render();
+    } catch (err) { showToast(err.message, "err"); }
+  });
+}
+
+/* ---------------- shared modals ---------------- */
+function openNotifications() {
+  api("/api/notifications").then(async (d) => {
+    openModal({
+      title: "การแจ้งเตือน",
+      body: d.items.length ? d.items.map((n) => `<div class="doc-item" style="margin-bottom:6px;${n.is_read ? "" : "background:#f0fdfa"}">
+          <div style="flex:1"><div class="strong small">${e(n.title)}</div><div class="small muted">${e(n.message || "")}</div>
+          <div class="small" style="font-size:10.5px;color:#94a3b8">${fdatetime(n.created_at)}</div></div>
+          ${n.link ? `<a class="small" href="${e(n.link)}" data-close>เปิด</a>` : ""}
+        </div>`).join("") : `<div class="empty">ไม่มีการแจ้งเตือน</div>`,
+      foot: `<button class="btn ghost" data-close>ปิด</button>`,
+    });
+    if (d.unread) {
+      await api("/api/notifications/read", { method: "POST" });
+      await refreshMe();
+      const bell = $("[data-action=notifications] .dot");
+      if (bell) bell.remove();
+    }
+  }).catch((err) => showToast(err.message, "err"));
+}
+
+async function openRequestModal(id) {
+  try {
+    const r = await api("/api/requests/" + id);
+    const clipRows = r.clips.map((c) => `
+      <div class="doc-item" style="margin-bottom:6px;align-items:flex-start">
+        <div style="flex:1">
+          <div class="strong small">เวอร์ชัน ${c.version} ${badge(c.status)}</div>
+          <div class="small muted">${e(c.caption || "ไม่มีแคปชัน")}</div>
+          <div class="small">
+            ${c.video_url ? `<a href="${e(c.video_url)}" target="_blank">ลิงก์คลิป</a>` : ""}
+            ${c.video_file_name ? `<a href="/api/files/${c.video_file_id}" target="_blank">ไฟล์: ${e(c.video_file_name)}</a>` : ""}
+            ${c.posted_url ? ` · <a href="${e(c.posted_url)}" target="_blank">ลิงก์โพสต์จริง</a>` : ""}
+            ${c.screenshot_name ? ` · <a href="/api/files/${c.screenshot_id}" target="_blank">ภาพแคปหน้าจอ</a>` : ""}
+          </div>
+          ${c.feedback ? `<div class="small" style="color:#b45309">ผลตรวจ: ${e(c.feedback)}</div>` : ""}
+        </div>
+      </div>`).join("");
+
+    const actions = [];
+    if (r.can.receive) actions.push(`<button class="btn" data-form="receive">ยืนยันรับสินค้าแล้ว</button>`);
+    if (r.can.submitClip) actions.push(`<button class="btn" data-form="clip">ส่งคลิป</button>`);
+    if (r.can.submitPosted) actions.push(`<button class="btn" data-form="posted">ส่งลิงก์โพสต์</button>`);
+    if (r.can.approve) actions.push(`<button class="btn" data-form="approve">อนุมัติคำขอ</button>`);
+    if (r.can.reject) actions.push(`<button class="btn danger" data-form="reject">ไม่อนุมัติ</button>`);
+    if (r.can.ship) actions.push(`<button class="btn" data-form="ship">บันทึกการจัดส่ง</button>`);
+    if (r.can.verify) actions.push(`<button class="btn" data-form="verify">ตรวจผ่านและสร้างรายการจ่าย</button>`);
+    if (r.can.rejectPost) actions.push(`<button class="btn danger" data-form="reject_post">ตีกลับลิงก์โพสต์</button>`);
+    if (r.can.extend) actions.push(`<button class="btn ghost" data-form="extend">เลื่อนกำหนด</button>`);
+    if (r.can.cancel) actions.push(`<button class="btn ghost" data-form="cancel">ยกเลิกคำขอ</button>`);
+
+    const modal = openModal({
+      title: `${e(r.brand_name)} · ${e(r.product_name)}`,
+      sub: `${r.code} · ${e(r.creator_name)}${r.channel_name ? " · " + e(r.channel_name) : ""}`,
+      wide: true,
+      body: `
+        <div class="row" style="justify-content:space-between;margin-bottom:10px">
+          <div class="pill-row">${badge(r.status)}${r.overdue ? '<span class="badge red">เลยกำหนด</span>' : ""}</div>
+          <div class="strong">${r.payout ? `ยอดจ่าย: ${money(r.payout.amount)}` : `ค่าตอบแทนประเมิน: ${money(r.estimated_payout)}`}</div>
+        </div>
+        <div class="grid cols-2">
+          <div class="small">
+            <div class="muted">แคมเปญ / เรทค่าตอบแทน</div><div>${e(r.campaign_name)} (${formatCommission(r)})</div>
+            <div class="muted" style="margin-top:7px">จำนวนคลิป</div><div>${r.clip_count} คลิป</div>
+            <div class="muted" style="margin-top:7px">กำหนดส่งคลิป / โพสต์</div><div>${fdate(r.clip_due_at)} / ${fdate(r.post_due_at)}</div>
+            ${r.note ? `<div class="muted" style="margin-top:7px">หมายเหตุ</div><div>${e(r.note)}</div>` : ""}
+          </div>
+          <div class="small">
+            <div class="muted">ช่องทาง</div><div>${e(r.channel_name || "—")} ${r.channel_platform ? "· " + e(r.channel_platform) : ""}</div>
+            <div class="muted" style="margin-top:7px">ติดต่อครีเอเตอร์</div><div>${e(r.creator_phone || "—")} ${r.creator_line ? "· LINE " + e(r.creator_line) : ""}</div>
+            ${r.tracking_no ? `<div class="muted" style="margin-top:7px">พัสดุจัดส่ง</div><div>${e(r.carrier || "")} ${e(r.tracking_no)}</div>` : ""}
+            ${r.reject_reason ? `<div class="muted" style="margin-top:7px">เหตุผลที่ต้องแก้ไข/ไม่อนุมัติ</div><div style="color:#b91c1c;font-weight:600">${e(r.reject_reason)}</div>` : ""}
+            ${r.sales_amount ? `<div class="muted" style="margin-top:7px">ยอดขายที่แจ้ง</div><div>${money(r.sales_amount)}</div>` : ""}
+          </div>
+        </div>
+        <div class="divider"></div>
+        <div class="card-head"><h3 style="font-size:14px">ประวัติคลิปและการโพสต์</h3></div>
+        ${clipRows || `<div class="small muted">ยังไม่มีการส่งคลิป</div>`}
+        <div class="divider"></div>
+        <div class="row" id="req-actions">${actions.join("") || `<span class="small muted">ไม่มีรายการให้ดำเนินการในสถานะนี้</span>`}</div>
+        <div id="req-form"></div>`,
+      foot: `<button class="btn ghost" data-close>ปิด</button>`,
+    });
+
+    const submitAction = async (body, msg) => {
+      try {
+        await api(`/api/requests/${r.id}/actions`, { method: "POST", body });
+        showToast(msg);
+        closeModal();
+        await refreshMe();
+        render();
+      } catch (err) { showToast(err.message, "err"); }
+    };
+
+    $$("[data-form]", modal).forEach((btn) => btn.addEventListener("click", () => {
+      const kind = btn.dataset.form;
+      const box = $("#req-form", modal);
+      const today = new Date();
+      const plus = (n) => new Date(today.getTime() + n * 86400000).toISOString().slice(0, 10);
+
+      if (kind === "approve") {
+        box.innerHTML = `<div class="card" style="margin-top:12px">
+          <div class="small muted" style="margin-bottom:8px">เมื่ออนุมัติแล้ว ระบบจะตัดสต็อกสินค้า 1 ชิ้นอัตโนมัติ (คงเหลือปัจจุบัน: ${r.product_stock} ชิ้น)</div>
+          <div class="form-grid">
+            <div class="field"><label>กำหนดส่งคลิป</label><input type="date" id="f-clip" value="${dateInput(r.clip_due_at) || plus(7)}"></div>
+            <div class="field"><label>กำหนดโพสต์</label><input type="date" id="f-post" value="${dateInput(r.post_due_at) || plus(10)}"></div>
+          </div>
+          <button class="btn" id="f-save">ยืนยันอนุมัติ</button></div>`;
+        $("#f-save", modal).addEventListener("click", () => submitAction({ action: "approve", clip_due_at: $("#f-clip", modal).value, post_due_at: $("#f-post", modal).value }, "อนุมัติคำขอแล้ว"));
+      } else if (kind === "reject") {
+        box.innerHTML = `<div class="card" style="margin-top:12px">
+          <div class="field"><label>เหตุผลที่ไม่อนุมัติ *</label><textarea id="f-reason" required></textarea></div>
+          <button class="btn danger" id="f-save">ยืนยันไม่อนุมัติ</button></div>`;
+        $("#f-save", modal).addEventListener("click", () => {
+          const reason = $("#f-reason", modal).value.trim();
+          if (!reason) return showToast("กรุณาระบุเหตุผล", "err");
+          submitAction({ action: "reject", reason }, "บันทึกผลแล้ว");
+        });
+      } else if (kind === "ship") {
+        box.innerHTML = `<div class="card" style="margin-top:12px">
+          <div class="form-grid">
+            <div class="field"><label>ขนส่ง</label><input id="f-carrier" placeholder="Kerry / Flash / J&T / ไปรษณีย์"></div>
+            <div class="field"><label>เลขพัสดุ *</label><input id="f-track" placeholder="TH..."></div>
+          </div>
+          <button class="btn" id="f-save">บันทึกการจัดส่ง</button></div>`;
+        $("#f-save", modal).addEventListener("click", () => {
+          const tracking_no = $("#f-track", modal).value.trim();
+          if (!tracking_no) return showToast("กรุณากรอกเลขพัสดุ", "err");
+          submitAction({ action: "ship", tracking_no, carrier: $("#f-carrier", modal).value }, "บันทึกการจัดส่งแล้ว");
+        });
+      } else if (kind === "extend") {
+        box.innerHTML = `<div class="card" style="margin-top:12px">
+          <div class="form-grid">
+            <div class="field"><label>กำหนดส่งคลิปใหม่</label><input type="date" id="f-clip" value="${dateInput(r.clip_due_at)}"></div>
+            <div class="field"><label>กำหนดโพสต์ใหม่</label><input type="date" id="f-post" value="${dateInput(r.post_due_at)}"></div>
+            <div class="field full"><label>เหตุผลการเลื่อนกำหนด</label><input id="f-reason" placeholder="เช่น ขนส่งล่าช้า"></div>
+          </div>
+          <button class="btn" id="f-save">บันทึกการเลื่อนกำหนด</button></div>`;
+        $("#f-save", modal).addEventListener("click", () => submitAction({
+          action: "extend", clip_due_at: $("#f-clip", modal).value, post_due_at: $("#f-post", modal).value, reason: $("#f-reason", modal).value,
+        }, "เลื่อนกำหนดแล้ว"));
+      } else if (kind === "cancel") {
+        box.innerHTML = `<div class="card" style="margin-top:12px">
+          <div class="field"><label>เหตุผลการยกเลิก *</label><input id="f-reason" placeholder="ระบุเหตุผลการยกเลิก"></div>
+          <button class="btn danger" id="f-save">ยืนยันยกเลิก</button></div>`;
+        $("#f-save", modal).addEventListener("click", () => submitAction({ action: "cancel", reason: $("#f-reason", modal).value }, "ยกเลิกคำขอแล้ว"));
+      } else if (kind === "receive") {
+        submitAction({ action: "receive" }, "ยืนยันรับสินค้าแล้ว");
+      } else if (kind === "verify") {
+        box.innerHTML = `<div class="card" style="margin-top:12px">
+          <div class="small muted" style="margin-bottom:8px">ระบบจะสร้างรายการจ่ายอัตโนมัติจำนวน <b>${money(r.estimated_payout)}</b> (${formatCommission(r)})</div>
+          <button class="btn" id="f-save">ยืนยันตรวจผ่านและสร้างรายการจ่าย</button></div>`;
+        $("#f-save", modal).addEventListener("click", () => submitAction({ action: "verify" }, "ตรวจผ่านและสร้างรายการจ่ายแล้ว"));
+      } else if (kind === "reject_post") {
+        box.innerHTML = `<div class="card" style="margin-top:12px">
+          <div class="field"><label>เหตุผลที่ตีกลับลิงก์โพสต์ *</label><textarea id="f-reason" placeholder="เช่น ลิงก์เปิดไม่ได้ หรือยังไม่ได้ติดแฮชแท็กตามบรีฟ" required></textarea></div>
+          <button class="btn danger" id="f-save">ยืนยันตีกลับให้แก้ไข</button></div>`;
+        $("#f-save", modal).addEventListener("click", () => {
+          const reason = $("#f-reason", modal).value.trim();
+          if (!reason) return showToast("กรุณาระบุเหตุผล", "err");
+          submitAction({ action: "reject_post", reason }, "ตีกลับลิงก์โพสต์ให้ครีเอเตอร์แก้ไขแล้ว");
+        });
+      } else if (kind === "clip") {
+        box.innerHTML = `<div class="card" style="margin-top:12px">
+          <div class="field"><label>ลิงก์คลิป (Google Drive / TikTok / YouTube)</label><input id="f-url" placeholder="https://..."></div>
+          <div class="field"><label>หรืออัปโหลดไฟล์วิดีโอ (mp4, mov, webm ≤ 300 MB)</label><input type="file" id="f-file" accept=".mp4,.mov,.webm">
+            <div class="progress" id="f-prog" style="display:none"><div></div></div></div>
+          <div class="field"><label>แคปชัน / สคริปต์ / สรุปเนื้อหา</label><textarea id="f-cap"></textarea></div>
+          <button class="btn" id="f-save">ส่งให้ตรวจ</button></div>`;
+        let fileId = null;
+        $("#f-file", modal).addEventListener("change", async (ev) => {
+          const file = ev.target.files[0];
+          if (!file) return;
+          const prog = $("#f-prog", modal);
+          prog.style.display = "block";
+          try {
+            const up = await uploadFile(file, "video", (p) => { prog.firstElementChild.style.width = p + "%"; });
+            fileId = up.id;
+            showToast("อัปโหลดไฟล์วิดีโอแล้ว");
+          } catch (err) { showToast(err.message, "err"); }
+        });
+        $("#f-save", modal).addEventListener("click", async () => {
+          const video_url = $("#f-url", modal).value.trim();
+          if (!video_url && !fileId) return showToast("กรุณาแนบไฟล์หรือวางลิงก์", "err");
+          try {
+            await api(`/api/requests/${r.id}/clips`, { method: "POST", body: { video_url, video_file_id: fileId, caption: $("#f-cap", modal).value } });
+            showToast("ส่งคลิปให้ตรวจแล้ว");
+            closeModal(); await refreshMe(); render();
+          } catch (err) { showToast(err.message, "err"); }
+        });
+      } else if (kind === "posted") {
+        const clip = r.clips.find((c) => c.status === "approved");
+        box.innerHTML = `<div class="card" style="margin-top:12px">
+          <div class="small muted" style="margin-bottom:8px">คลิปเวอร์ชัน ${clip ? clip.version : ""} ผ่านการตรวจแล้ว${r.platform_url_pattern ? ` (ลิงก์ต้องมีคำว่า ${r.platform_url_pattern})` : ""}</div>
+          <div class="field"><label>ลิงก์โพสต์จริง *</label><input id="f-purl" value="${e(clip && clip.posted_url ? clip.posted_url : "")}" placeholder="https://www.tiktok.com/@you/video/..."></div>
+          <div class="field"><label>วันที่และเวลาโพสต์</label><input type="datetime-local" id="f-pdate" value="${dtInput(new Date().toISOString())}"></div>
+          <div class="field"><label>แนบภาพแคปหน้าจอโพสต์ (หลักฐาน)</label>
+            <input type="file" id="f-shot" accept=".jpg,.jpeg,.png,.webp">
+            <div class="progress" id="f-shot-prog" style="display:none"><div></div></div>
+          </div>
+          ${r.commission_type !== "flat" ? `<div class="field"><label>ยอดขายที่เกิดจากคลิปนี้ (บาท) สำหรับคิดค่าคอมมิชชัน</label><input type="number" id="f-sales" min="0" value="${Number(r.sales_amount || 0)}"></div>` : ""}
+          <button class="btn" id="f-save">ส่งลิงก์โพสต์</button></div>`;
+        let shotId = clip ? clip.screenshot_id : null;
+        $("#f-shot", modal).addEventListener("change", async (ev) => {
+          const file = ev.target.files[0];
+          if (!file) return;
+          const prog = $("#f-shot-prog", modal);
+          prog.style.display = "block";
+          try {
+            const up = await uploadFile(file, "screenshot", (p) => { prog.firstElementChild.style.width = p + "%"; });
+            shotId = up.id;
+            showToast("อัปโหลดภาพแคปหน้าจอแล้ว");
+          } catch (err) { showToast(err.message, "err"); }
+        });
+        $("#f-save", modal).addEventListener("click", async () => {
+          const posted_url = $("#f-purl", modal).value.trim();
+          if (!posted_url) return showToast("กรุณากรอกลิงก์โพสต์", "err");
+          try {
+            await api(`/api/clips/${clip.id}/posted`, { method: "POST", body: {
+              posted_url, posted_at: $("#f-pdate", modal).value,
+              screenshot_id: shotId,
+              sales_amount: $("#f-sales", modal) ? Number($("#f-sales", modal).value) : 0,
+            }});
+            showToast("ส่งลิงก์โพสต์แล้ว รอแอดมินตรวจสอบ");
+            closeModal(); await refreshMe(); render();
+          } catch (err) { showToast(err.message, "err"); }
+        });
+      }
+    }));
+  } catch (err) { showToast(err.message, "err"); }
+}
+
+function openReviewClipModal(req, clipId) {
+  const clip = req.clips.find((c) => c.id === clipId);
+  const modal = openModal({
+    title: `ตรวจคลิป · ${req.code}`,
+    sub: `${req.creator_name} · ${req.brand_name} · เวอร์ชัน ${clip.version}`,
+    wide: true,
+    body: `
+      ${clip.video_url ? `<div class="doc-item" style="margin-bottom:10px"><a href="${e(clip.video_url)}" target="_blank">เปิดลิงก์คลิป</a></div>` : ""}
+      ${clip.video_file_id ? `<video src="/api/files/${clip.video_file_id}" controls style="width:100%;max-height:340px;border-radius:10px;background:#000;margin-bottom:10px"></video>` : ""}
+      <div class="small muted" style="margin-bottom:10px">${e(clip.caption || "ไม่มีแคปชัน")}</div>
+      <div class="field"><label>ผลการตรวจ</label>
+        <select id="rv-result">
+          <option value="approved">ผ่าน (อนุมัติให้โพสต์จริง)</option>
+          <option value="revision">ต้องแก้ไข (ตีกลับให้ส่งเวอร์ชันใหม่)</option>
+          <option value="rejected">ไม่ผ่าน</option>
+        </select>
+      </div>
+      <div class="field"><label>ความคิดเห็น / เหตุผล (บังคับกรณีไม่ผ่านหรือตีกลับ)</label><textarea id="rv-fb" placeholder="ระบุสิ่งที่ต้องแก้ไข"></textarea></div>`,
+    foot: `<button class="btn ghost" data-close>ยกเลิก</button><button class="btn" id="rv-save">บันทึกผลตรวจ</button>`,
+  });
+  $("#rv-save", modal).addEventListener("click", async () => {
+    try {
+      await api(`/api/clips/${clipId}/review`, { method: "POST", body: { result: $("#rv-result", modal).value, feedback: $("#rv-fb", modal).value } });
+      showToast("บันทึกผลตรวจแล้ว");
+      closeModal(); await refreshMe(); render();
+    } catch (err) { showToast(err.message, "err"); }
+  });
+}
+
+function openVerifyModal(reqOrObj) {
+  const id = reqOrObj.id;
+  const clip = (reqOrObj.clips || []).find((c) => c.posted_url) || {};
+  const modal = openModal({
+    title: `ตรวจลิงก์โพสต์ · ${reqOrObj.code || ""}`,
+    sub: "ตรวจสอบว่าลิงก์โพสต์เปิดได้จริงและตรงตามบรีฟก่อนอนุมัติจ่ายเงิน",
+    body: `
+      ${clip.posted_url ? `<div class="doc-item" style="margin-bottom:10px">
+        <div style="flex:1"><div class="small muted">ลิงก์โพสต์จริง</div><a href="${e(clip.posted_url)}" target="_blank" class="strong">${e(clip.posted_url)}</a></div>
+        ${clip.screenshot_id ? `<a class="btn soft sm" href="/api/files/${clip.screenshot_id}" target="_blank">ดูภาพแคปหน้าจอ</a>` : ""}
+      </div>` : ""}
+      <div class="field"><label>ผลการตรวจลิงก์โพสต์</label>
+        <select id="vf-action">
+          <option value="verify">ตรวจผ่าน — สร้างรายการจ่ายเงินอัตโนมัติ (${money(reqOrObj.estimated_payout || 0)})</option>
+          <option value="reject_post">ต้องแก้ไข — ตีกลับให้ครีเอเตอร์แก้ไขลิงก์โพสต์</option>
+        </select>
+      </div>
+      <div class="field" id="vf-reason-wrap" style="display:none">
+        <label>เหตุผลที่ตีกลับลิงก์โพสต์ *</label>
+        <textarea id="vf-reason" placeholder="เช่น ลิงก์ตั้งค่าส่วนตัว หรือยังไม่ได้ติดแฮชแท็กแคมเปญ"></textarea>
+      </div>`,
+    foot: `<button class="btn ghost" data-close>ยกเลิก</button><button class="btn" id="vf">ยืนยันผลตรวจ</button>`,
+  });
+  $("#vf-action", modal).addEventListener("change", (ev) => {
+    $("#vf-reason-wrap", modal).style.display = ev.target.value === "reject_post" ? "block" : "none";
+  });
+  $("#vf", modal).addEventListener("click", async () => {
+    const action = $("#vf-action", modal).value;
+    const reason = $("#vf-reason", modal).value.trim();
+    if (action === "reject_post" && !reason) return showToast("กรุณาระบุเหตุผลที่ตีกลับ", "err");
+    try {
+      await api(`/api/requests/${id}/actions`, { method: "POST", body: { action, reason } });
+      showToast(action === "verify" ? "ยืนยันแล้ว สร้างรายการจ่ายเรียบร้อย" : "ตีกลับลิงก์โพสต์ให้แก้ไขแล้ว");
+      closeModal(); await refreshMe(); render();
+    } catch (err) { showToast(err.message, "err"); }
+  });
+}
+
+function openPayModal(p) {
+  const modal = openModal({
+    title: "บันทึกการจ่ายเงิน",
+    sub: `${p.code} · ${p.creator_name}`,
+    body: `<div class="doc-item" style="margin-bottom:12px">
+        <div style="flex:1"><div class="small muted">บัญชีรับเงิน</div>
+        <div class="strong">${e(p.bank_name || "—")} ${e(p.bank_account_no || "")}</div>
+        <div class="small">${e(p.bank_account_name || "")}</div></div>
+        <div class="strong">${money(p.amount)}</div>
+      </div>
+      <div class="form-grid">
+        <div class="field"><label>วันที่จ่าย</label><input type="date" id="p-date" value="${new Date().toISOString().slice(0, 10)}"></div>
+        <div class="field"><label>ช่องทาง</label><select id="p-method"><option>โอนธนาคาร</option><option>พร้อมเพย์</option><option>เงินสด</option></select></div>
+        <div class="field full"><label>เลขที่อ้างอิงการโอน *</label><input id="p-ref" placeholder="เช่น KBNK-20261110-001"></div>
+        <div class="field full"><label>แนบสลิปการโอน (ครีเอเตอร์สามารถดาวน์โหลดดูได้)</label><input type="file" id="p-slip" accept=".jpg,.jpeg,.png,.webp,.pdf">
+          <div class="progress" id="p-prog" style="display:none"><div></div></div></div>
+      </div>`,
+    foot: `<button class="btn ghost" data-close>ยกเลิก</button><button class="btn" id="p-save">ยืนยันการจ่าย</button>`,
+  });
+  let slipId = null;
+  $("#p-slip", modal).addEventListener("change", async (ev) => {
+    const file = ev.target.files[0];
+    if (!file) return;
+    const prog = $("#p-prog", modal);
+    prog.style.display = "block";
+    try {
+      const up = await uploadFile(file, "slip", (x) => { prog.firstElementChild.style.width = x + "%"; });
+      slipId = up.id;
+      showToast("อัปโหลดสลิปแล้ว");
+    } catch (err) { showToast(err.message, "err"); }
+  });
+  $("#p-save", modal).addEventListener("click", async () => {
+    const ref = $("#p-ref", modal).value.trim();
+    if (!ref) return showToast("กรุณากรอกเลขอ้างอิงการโอน", "err");
+    try {
+      await api(`/api/payouts/${p.id}/actions`, { method: "POST", body: {
+        action: "pay", paid_at: $("#p-date", modal).value, payment_method: $("#p-method", modal).value,
+        ref_no: ref, slip_file_id: slipId,
+      }});
+      showToast("บันทึกการจ่ายเงินแล้ว");
+      closeModal(); await refreshMe(); render();
+    } catch (err) { showToast(err.message, "err"); }
+  });
+}
+
+function openCreatorModal(id) {
+  api("/api/creators/" + id).then((d) => {
+    const c = d.creator;
+    const isAdmin = state.me.user.role === "admin";
+    const canSeeDocs = ["admin", "finance"].includes(state.me.user.role);
+    const docs = (k, label) => `
+      <div class="doc-card">
+        <div class="ttl">${label}</div>
+        <div class="doc-list">
+          ${(d.docs[k] || []).map((f) => `<div class="doc-item">${icon("file")}<span class="nm">${e(f.name)}</span><a class="small" href="${f.url}" target="_blank">เปิดดู</a></div>`).join("") || `<div class="small muted">${canSeeDocs ? "ยังไม่มีไฟล์" : "จำกัดสิทธิ์เฉพาะ Admin/Finance"}</div>`}
+        </div>
+      </div>`;
+
+    const modal = openModal({
+      title: c.display_name || c.full_name,
+      sub: `Username: ${c.login_username || "—"} · ${c.login_email} · โทร ${c.phone || "—"} · LINE: ${c.line_id || "—"}`,
+      wide: true,
+      body: `
+        <div class="row" style="justify-content:space-between;margin-bottom:10px">
+          <div>${c.status === "active" ? '<span class="badge green">ใช้งานได้</span>' : c.status === "suspended" ? '<span class="badge red">ระงับบัญชี</span>' : '<span class="badge amber">รอตรวจสอบ</span>'}</div>
+          ${isAdmin ? `<button class="btn ${c.status === "active" ? "danger" : ""} sm" id="cr-toggle">${c.status === "active" ? "ระงับบัญชี" : "อนุมัติ / เปิดใช้งานบัญชี"}</button>` : ""}
+        </div>
+        <div class="grid cols-2" style="margin-bottom:10px">
+          <div class="small"><div class="muted">ชื่อ-นามสกุลจริง</div><div>${e(c.full_name || "—")}</div>
+            <div class="muted" style="margin-top:6px">ที่อยู่จัดส่ง</div><div>${e(c.address || "—")}</div></div>
+          <div class="small"><div class="muted">บัญชีรับเงิน</div><div>${e(c.bank_name || "—")}</div>
+            <div class="mono">${e(c.bank_account_no || "")}</div><div>${e(c.bank_account_name || "")}</div>
+            <div class="muted" style="margin-top:6px">เลขบัตรประชาชน</div><div class="mono">${e(c.id_card_no || "—")}</div></div>
+        </div>
+        ${isAdmin ? `<div class="field"><label>หมายเหตุภายในทีมงาน</label>
+          <div class="row"><input id="cr-notes" value="${e(c.notes || "")}" style="flex:1" placeholder="บันทึกหมายเหตุเกี่ยวกับครีเอเตอร์คนนี้"><button class="btn soft sm" id="cr-save-notes">บันทึกหมายเหตุ</button></div>
+        </div>` : c.notes ? `<div class="small muted" style="margin-bottom:10px">หมายเหตุ: ${e(c.notes)}</div>` : ""}
+        <div class="card-head"><h3 style="font-size:14px">ช่องทางออนไลน์ (${d.channels.length})</h3></div>
+        <div style="margin-bottom:12px">
+          ${d.channels.map((ch) => `<div class="doc-item" style="margin-bottom:5px"><div style="flex:1">
+            <div class="strong small">${e(ch.channel_name)} · ${e(ch.platform_name)} ${ch.is_primary ? '<span class="tag">ช่องหลัก</span>' : ""}</div>
+            <div class="small muted">${ch.channel_url ? `<a href="${e(ch.channel_url)}" target="_blank">${e(ch.channel_url)}</a> · ` : ""}ผู้ติดตาม ${Number(ch.followers || 0).toLocaleString("th-TH")}</div>
+          </div></div>`).join("") || `<div class="small muted">ยังไม่มีช่องทาง</div>`}
+        </div>
+        <div class="card-head"><h3 style="font-size:14px">เอกสารยืนยันตัวตน</h3></div>
+        <div class="grid cols-2" style="margin-bottom:12px">
+          ${docs("book_bank", "หน้า Book Bank")}
+          ${docs("id_card", "สำเนาบัตรประชาชน")}
+        </div>
+        <div class="card-head"><h3 style="font-size:14px">งาน (${d.requests.length})</h3></div>
+        <table class="data" style="margin-bottom:12px">
+          <tr><th>เลขที่</th><th>แบรนด์</th><th>สถานะ</th><th class="right">ค่าตอบแทน</th></tr>
+          ${d.requests.slice(0, 8).map((r) => `<tr><td class="mono">${e(r.code)}</td><td>${e(r.brand_name)}</td><td>${badge(r.status)}</td><td class="right">${r.payout ? money(r.payout.amount) : money(r.estimated_payout)}</td></tr>`).join("") || `<tr><td colspan="4"><div class="empty">ยังไม่มีงาน</div></td></tr>`}
+        </table>
+        <div class="card-head"><h3 style="font-size:14px">การจ่ายเงิน (${d.payouts.length})</h3></div>
+        <table class="data">
+          <tr><th>เลขที่</th><th>ยอด</th><th>สถานะ</th><th>วันที่จ่าย</th></tr>
+          ${d.payouts.map((p) => `<tr><td class="mono">${e(p.code)}</td><td>${money(p.amount)}</td>
+            <td>${p.status === "paid" ? '<span class="badge green">จ่ายแล้ว</span>' : '<span class="badge amber">รอจ่าย</span>'}</td>
+            <td>${fdate(p.paid_at)}</td></tr>`).join("") || `<tr><td colspan="4"><div class="empty">ยังไม่มีรายการ</div></td></tr>`}
+        </table>`,
+      foot: `<button class="btn ghost" data-close>ปิด</button>`,
+    });
+    if (isAdmin) {
+      $("#cr-toggle", modal).addEventListener("click", async () => {
+        try {
+          await api(`/api/creators/${c.id}/actions`, { method: "POST", body: { action: c.status === "active" ? "suspend" : "activate" } });
+          showToast("อัปเดตสถานะบัญชีแล้ว");
+          closeModal(); render();
+        } catch (err) { showToast(err.message, "err"); }
+      });
+      $("#cr-save-notes", modal).addEventListener("click", async () => {
+        try {
+          await api(`/api/creators/${c.id}/actions`, { method: "POST", body: { action: "notes", notes: $("#cr-notes", modal).value } });
+          showToast("บันทึกหมายเหตุแล้ว");
+        } catch (err) { showToast(err.message, "err"); }
+      });
+    }
+  }).catch((err) => showToast(err.message, "err"));
+}
+
+function openBrandModal(brand = null) {
+  const modal = openModal({
+    title: brand ? `แก้ไขแบรนด์: ${brand.name}` : "เพิ่มแบรนด์ใหม่",
+    sub: "แบรนด์จะแสดงเป็นตัวเลือกให้ครีเอเตอร์ทันที",
+    body: `<form id="bf">
+      <div class="form-grid">
+        <div class="field"><label>ชื่อแบรนด์ *</label><input name="name" required value="${e(brand ? brand.name : "")}"></div>
+        <div class="field"><label>หมวดสินค้า</label><input name="category" placeholder="เช่น ความงาม" value="${e(brand ? brand.category || "" : "")}"></div>
+        <div class="field"><label>ผู้ประสานงาน</label><input name="contact_person" value="${e(brand ? brand.contact_person || "" : "")}"></div>
+        <div class="field"><label>ช่องทางติดต่อ</label><input name="contact_info" placeholder="LINE / โทร" value="${e(brand ? brand.contact_info || "" : "")}"></div>
+        <div class="field full"><label>หมายเหตุ</label><textarea name="notes">${e(brand ? brand.notes || "" : "")}</textarea></div>
+      </div></form>`,
+    foot: `<button class="btn ghost" data-close>ยกเลิก</button><button class="btn" id="bs">บันทึกแบรนด์</button>`,
+  });
+  $("#bs", modal).addEventListener("click", async () => {
+    const body = Object.fromEntries(new FormData($("#bf", modal)));
+    if (!body.name) return showToast("กรุณากรอกชื่อแบรนด์", "err");
+    try {
+      if (brand) await api("/api/brands/" + brand.id, { method: "PUT", body });
+      else await api("/api/brands", { method: "POST", body });
+      showToast(brand ? "บันทึกการแก้ไขแบรนด์แล้ว" : "เพิ่มแบรนด์แล้ว");
+      closeModal(); render();
+    } catch (err) { showToast(err.message, "err"); }
+  });
+}
+
+function openCampaignModal(brandId, camp = null) {
+  const modal = openModal({
+    title: camp ? `แก้ไขแคมเปญ: ${camp.name}` : "สร้างแคมเปญใหม่",
+    sub: "กำหนดช่วงเวลาและอัตราค่าตอบแทน (เหมาจ่าย / ค่าคอมมิชชัน / ผสม)",
+    body: `<form id="cf">
+      <div class="field"><label>ชื่อแคมเปญ *</label><input name="name" required value="${e(camp ? camp.name : "")}"></div>
+      <div class="field"><label>รายละเอียด / บรีฟ</label><textarea name="description">${e(camp ? camp.description || "" : "")}</textarea></div>
+      <div class="form-grid">
+        <div class="field"><label>วันเริ่ม</label><input type="date" name="start_date" value="${camp ? dateInput(camp.start_date) : new Date().toISOString().slice(0, 10)}"></div>
+        <div class="field"><label>วันสิ้นสุด</label><input type="date" name="end_date" value="${camp ? dateInput(camp.end_date) : new Date(Date.now() + 30 * 86400000).toISOString().slice(0, 10)}"></div>
+        <div class="field"><label>รูปแบบค่าตอบแทน</label><select name="commission_type" id="cf-type">
+          <option value="flat" ${camp && camp.commission_type === "flat" ? "selected" : ""}>เหมาจ่ายต่อคลิป (Flat)</option>
+          <option value="commission" ${camp && camp.commission_type === "commission" ? "selected" : ""}>ค่าคอมมิชชันตามยอดขาย (%)</option>
+          <option value="mixed" ${camp && camp.commission_type === "mixed" ? "selected" : ""}>ผสม (เหมาจ่าย + ค่าคอม %)</option>
+        </select></div>
+        <div class="field"><label>เรทเหมาจ่าย (บาท/คลิป)</label><input type="number" name="commission_value" min="0" value="${camp ? camp.commission_value : 500}"></div>
+        <div class="field"><label>เรทค่าคอมมิชชัน (% จากยอดขาย)</label><input type="number" name="commission_rate" min="0" max="100" step="0.5" value="${camp ? (camp.commission_rate || 0) : 0}"></div>
+        <div class="field"><label>จำนวนครีเอเตอร์สูงสุด (0 = ไม่จำกัด)</label><input type="number" name="max_creators" min="0" value="${camp ? camp.max_creators : 30}"></div>
+        ${camp ? `<div class="field"><label>สถานะแคมเปญ</label><select name="status">
+          <option value="open" ${camp.status === "open" ? "selected" : ""}>เปิดรับคำขอ (open)</option>
+          <option value="closed" ${camp.status === "closed" ? "selected" : ""}>ปิดรับคำขอ (closed)</option>
+        </select></div>` : ""}
+      </div>
+      ${camp ? "" : `<div class="divider"></div>
+      <div class="small muted" style="margin-bottom:8px">เพิ่มสินค้าแรกของแคมเปญ (ไม่บังคับ)</div>
+      <div class="form-grid">
+        <div class="field"><label>ชื่อสินค้า</label><input name="product_name"></div>
+        <div class="field"><label>SKU</label><input name="sku"></div>
+        <div class="field"><label>ราคา</label><input type="number" name="price" min="0" value="0"></div>
+        <div class="field"><label>สต็อก</label><input type="number" name="stock" min="0" value="50"></div>
+      </div>`}</form>`,
+    foot: `<button class="btn ghost" data-close>ยกเลิก</button><button class="btn" id="cs">${camp ? "บันทึกการแก้ไข" : "สร้างแคมเปญ"}</button>`,
+  });
+  $("#cs", modal).addEventListener("click", async () => {
+    const body = Object.fromEntries(new FormData($("#cf", modal)));
+    if (!body.name) return showToast("กรุณากรอกชื่อแคมเปญ", "err");
+    try {
+      if (camp) await api("/api/campaigns/" + camp.id, { method: "PUT", body });
+      else await api("/api/campaigns", { method: "POST", body: { ...body, brand_id: brandId } });
+      showToast(camp ? "อัปเดตแคมเปญแล้ว" : "สร้างแคมเปญแล้ว");
+      closeModal(); render();
+    } catch (err) { showToast(err.message, "err"); }
+  });
+}
+
+function openProductModal(campaignId, prod = null) {
+  const modal = openModal({
+    title: prod ? `แก้ไขสินค้า: ${prod.name}` : "เพิ่มสินค้าในแคมเปญ",
+    body: `<form id="pf">
+      <div class="form-grid">
+        <div class="field"><label>ชื่อสินค้า *</label><input name="name" required value="${e(prod ? prod.name : "")}"></div>
+        <div class="field"><label>SKU</label><input name="sku" value="${e(prod ? prod.sku || "" : "")}"></div>
+        <div class="field"><label>ราคา (บาท)</label><input type="number" name="price" min="0" value="${prod ? prod.price : 0}"></div>
+        <div class="field"><label>สต็อกคงเหลือ (ชิ้น)</label><input type="number" name="stock" min="0" value="${prod ? prod.stock : 50}"></div>
+        ${prod ? `<div class="field full"><label>สถานะสินค้า</label><select name="is_active">
+          <option value="1" ${prod.is_active ? "selected" : ""}>เปิดให้ขอรีวิว</option>
+          <option value="0" ${!prod.is_active ? "selected" : ""}>ปิดชั่วคราว</option>
+        </select></div>` : ""}
+      </div></form>`,
+    foot: `<button class="btn ghost" data-close>ยกเลิก</button><button class="btn" id="ps">${prod ? "บันทึกการแก้ไข" : "เพิ่มสินค้า"}</button>`,
+  });
+  $("#ps", modal).addEventListener("click", async () => {
+    const body = Object.fromEntries(new FormData($("#pf", modal)));
+    if (!body.name) return showToast("กรุณากรอกชื่อสินค้า", "err");
+    if (body.is_active !== undefined) body.is_active = body.is_active === "1";
+    try {
+      if (prod) await api("/api/products/" + prod.id, { method: "PUT", body });
+      else await api("/api/products", { method: "POST", body: { ...body, campaign_id: campaignId } });
+      showToast(prod ? "อัปเดตข้อมูลสินค้าแล้ว" : "เพิ่มสินค้าแล้ว");
+      closeModal(); render();
+    } catch (err) { showToast(err.message, "err"); }
+  });
+}
+
+function openAddPlatformModal() {
+  const modal = openModal({
+    title: "เพิ่มแพลตฟอร์มออนไลน์ใหม่",
+    body: `<form id="plf">
+      <div class="field"><label>ชื่อแพลตฟอร์ม *</label><input name="name" required placeholder="เช่น X (Twitter) หรือ Threads"></div>
+      <div class="field"><label>รูปแบบโดเมนลิงก์ (URL Pattern)</label><input name="url_pattern" placeholder="เช่น x.com หรือ threads.net"></div>
+      <div class="field"><label>ลำดับการแสดงผล</label><input type="number" name="sort_order" value="9"></div>
+    </form>`,
+    foot: `<button class="btn ghost" data-close>ยกเลิก</button><button class="btn" id="pls">เพิ่มแพลตฟอร์ม</button>`,
+  });
+  $("#pls", modal).addEventListener("click", async () => {
+    const body = Object.fromEntries(new FormData($("#plf", modal)));
+    if (!body.name) return showToast("กรุณากรอกชื่อแพลตฟอร์ม", "err");
+    try {
+      await api("/api/platforms", { method: "POST", body });
+      showToast("เพิ่มแพลตฟอร์มแล้ว");
+      closeModal(); render();
+    } catch (err) { showToast(err.message, "err"); }
+  });
+}
+
+/* ---------------- helpers ---------------- */
+async function refreshMe() {
+  try { state.me = await api("/api/me"); } catch {}
+}
+
+function downloadCsv(filename, rows) {
+  const csv = rows.map((r) => r.map((c) => `"${String(c ?? "").replace(/"/g, '""')}"`).join(",")).join("\r\n");
+  const blob = new Blob(["\ufeff" + csv], { type: "text/csv;charset=utf-8" });
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob);
+  a.download = filename;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+}
+
+/* ---------------- router ---------------- */
+const pages = {
+  "/home": pageCreatorHome,
+  "/browse": pageBrowse,
+  "/requests": pageMyRequests,
+  "/payouts": pageMyPayouts,
+  "/profile": pageProfile,
+  "/dashboard": pageDashboard,
+  "/admin/requests": pageRequestsAdmin,
+  "/admin/review": pageReview,
+  "/finance": pageFinance,
+  "/admin/creators": pageCreators,
+  "/admin/brands": pageBrands,
+  "/reports": pageReports,
+  "/admin/activity": pageActivity,
+  "/admin/settings": pageSettings,
+};
+
+async function render() {
+  const raw = location.hash.slice(1) || "/";
+  const path = raw.split("?")[0];
+
+  if (!state.me) {
+    if (path === "/register") renderAuth("register");
+    else renderAuth("login");
+    return;
+  }
+
+  const role = state.me.user.role;
+  let page = path === "/" || path === "" ? (role === "creator" ? "/home" : "/dashboard") : path;
+
+  if (role === "creator" && !["/home", "/browse", "/requests", "/payouts", "/profile"].includes(page)) page = "/home";
+  if (role !== "creator" && ["/home", "/browse", "/payouts", "/profile"].includes(page)) page = "/dashboard";
+  if (role !== "creator" && page === "/requests") page = "/admin/requests";
+  if (page !== path) { location.hash = "#" + page; return; }
+
+  const fn = pages[page];
+  if (!fn) { location.hash = "#" + (role === "creator" ? "/home" : "/dashboard"); return; }
+
+  try {
+    await fn();
+  } catch (err) {
+    setContent("เกิดข้อผิดพลาด", `<div class="card"><div class="empty"><b>${e(err.message || "เกิดข้อผิดพลาด")}</b>
+      <button class="btn sm" style="margin-top:8px" onclick="location.reload()">โหลดใหม่</button></div></div>`);
+  }
+}
+
+document.addEventListener("click", async (ev) => {
+  const el = ev.target.closest("[data-action]");
+  if (!el) return;
+  const action = el.dataset.action;
+  if (action === "logout") {
+    await api("/api/auth/logout", { method: "POST" }).catch(() => {});
+    state.me = null;
+    location.hash = "#/login";
+    render();
+  } else if (action === "notifications") {
+    openNotifications();
+  } else if (action === "open-request") {
+    openRequestModal(Number(el.dataset.id));
+  }
+});
+
+window.addEventListener("hashchange", render);
+
+(async function boot() {
+  try { state.me = await api("/api/me"); } catch { state.me = null; }
+  render();
+})();
