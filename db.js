@@ -302,6 +302,7 @@ export function initDb() {
   db.exec(SCHEMA);
   migrate(db);
   seed(db);
+  migrate(db);
   return db;
 }
 

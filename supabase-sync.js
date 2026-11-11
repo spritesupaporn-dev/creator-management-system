@@ -113,6 +113,23 @@ export async function pullFromSupabase(db) {
       importDbSnapshot(db, fullRows[0].payload);
       lastSyncedAt = fullRows[0].updated_at;
       initialSeedChecked = true;
+      // Ensure any legacy rows without username are backfilled and synced once
+      const missing = db.prepare("SELECT COUNT(*) as c FROM users WHERE username IS NULL OR username = ''").get().c;
+      if (missing > 0) {
+        const defaults = {
+          "admin@cms.local": "admin",
+          "finance@cms.local": "finance",
+          "viewer@cms.local": "viewer",
+          "creator@demo.local": "beauty.pim",
+          "non.eats@demo.local": "abc.eats",
+          "mook.daily@demo.local": "daily.mook",
+          "jane.fit@demo.local": "fit.jane",
+        };
+        for (const [email, uname] of Object.entries(defaults)) {
+          try { db.prepare("UPDATE users SET username = ? WHERE email = ? AND (username IS NULL OR username = '')").run(uname, email); } catch {}
+        }
+        await pushToSupabase(db);
+      }
     }
   } catch (err) {
     console.error("Supabase pull warning:", err.message);
@@ -201,3 +218,4 @@ export async function ensureFileFromSupabase(storedName, filePath) {
     console.error("Supabase storage download warning:", err.message);
   }
 }
+
