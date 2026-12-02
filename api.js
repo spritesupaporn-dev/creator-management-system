@@ -219,7 +219,7 @@ export function buildApi(db) {
       } else {
         log(ctx.user.id, "update_profile", "creator", creator.id, "แก้ไขข้อมูลโปรไฟล์");
       }
-      return meData(ctx.user);
+      return meData(q.userById.get(ctx.user.id));
     },
 
     addChannel(ctx) {

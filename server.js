@@ -14,6 +14,7 @@ import {
   pushToSupabase,
   uploadFileToSupabase,
   ensureFileFromSupabase,
+  getSupabaseStatus,
 } from "./supabase-sync.js";
 
 const PORT = Number(process.env.PORT || 3000);
@@ -121,6 +122,11 @@ export async function handler(req, res) {
   try {
     if (req.method === "GET" && !pathname.startsWith("/api/")) {
       return serveStatic(res, pathname);
+    }
+
+    if (req.method === "GET" && pathname === "/api/health") {
+      await pullFromSupabase(db);
+      return sendJson(res, 200, { ok: true, supabase: getSupabaseStatus() });
     }
 
     await pullFromSupabase(db);

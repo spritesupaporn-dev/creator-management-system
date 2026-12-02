@@ -30,6 +30,18 @@ export const TABLES = [
 
 let lastSyncedAt = null;
 let initialSeedChecked = false;
+let lastSyncError = null;
+let supabaseHealthy = null;
+
+export function getSupabaseStatus() {
+  return {
+    enabled: isSupabaseEnabled(),
+    url: SUPABASE_URL,
+    healthy: supabaseHealthy,
+    lastSyncedAt,
+    lastError: lastSyncError,
+  };
+}
 
 function headers(extra = {}) {
   return {
@@ -91,7 +103,13 @@ export async function pullFromSupabase(db) {
       `${SUPABASE_URL}/rest/v1/cms_cloud_store?key=eq.snapshot&select=updated_at`,
       { headers: headers(), signal: AbortSignal.timeout(6000) }
     );
-    if (!res.ok) return;
+    if (!res.ok) {
+      supabaseHealthy = false;
+      lastSyncError = `HTTP ${res.status} จาก Supabase`;
+      return;
+    }
+    supabaseHealthy = true;
+    lastSyncError = null;
     const rows = await res.json();
     if (!Array.isArray(rows) || rows.length === 0) {
       if (!initialSeedChecked) {
@@ -137,6 +155,8 @@ export async function pullFromSupabase(db) {
       }
     }
   } catch (err) {
+    supabaseHealthy = false;
+    lastSyncError = err?.cause?.code || err.message || "เชื่อมต่อ Supabase ไม่ได้";
     console.error("Supabase pull warning:", err.message);
   }
 }
@@ -157,10 +177,17 @@ export async function pushToSupabase(db) {
     );
     if (res.ok) {
       lastSyncedAt = updated_at;
+      supabaseHealthy = true;
+      lastSyncError = null;
+    } else {
+      supabaseHealthy = false;
+      lastSyncError = `HTTP ${res.status} ระหว่างบันทึกข้อมูลลง Supabase`;
     }
     // Mirror tables to relational PostgreSQL tables in Supabase Table Editor
     await mirrorTablesToPostgres(payload);
   } catch (err) {
+    supabaseHealthy = false;
+    lastSyncError = err?.cause?.code || err.message || "บันทึกข้อมูลลง Supabase ไม่สำเร็จ";
     console.error("Supabase push warning:", err.message);
   }
 }
