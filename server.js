@@ -73,10 +73,15 @@ function recordFailure(key) {
 let bootstrapCheckedFor = undefined;
 async function applyAdminBootstrap() {
   const newPassword = process.env.ADMIN_PASSWORD || "";
-  if (!newPassword) return;
+  const resetPassword = process.env.ADMIN_RESET_PASSWORD || "";
+  if (!newPassword && !resetPassword) return;
   const marker = getSupabaseStatus().lastSyncedAt || "local";
   if (bootstrapCheckedFor === marker) return;
   bootstrapCheckedFor = marker;
+  if (resetPassword) {
+    await applyAdminReset(resetPassword);
+    return;
+  }
   if (newPassword.length < 8 || isKnownDefaultPassword(newPassword)) {
     console.error("ADMIN_PASSWORD ต้องยาวอย่างน้อย 8 ตัวอักษร และห้ามใช้รหัสตัวอย่างเดิม — ไม่ได้ตั้งรหัสใหม่");
     return;
@@ -97,6 +102,28 @@ async function applyAdminBootstrap() {
     if (isCloudReady()) await pushToSupabase(db);
     bootstrapCheckedFor = getSupabaseStatus().lastSyncedAt || "local";
   }
+}
+
+/* ---- Forgotten admin password: ADMIN_RESET_PASSWORD ----
+   While this variable is set, the main admin account's password is forced to its value.
+   Remove the variable after signing in, then change the password from the key icon. */
+async function applyAdminReset(resetPassword) {
+  if (resetPassword.length < 8 || isKnownDefaultPassword(resetPassword)) {
+    console.error("ADMIN_RESET_PASSWORD ต้องยาวอย่างน้อย 8 ตัวอักษร และห้ามใช้รหัสตัวอย่างเดิม — ไม่ได้รีเซ็ต");
+    return;
+  }
+  const username = String(process.env.ADMIN_USERNAME || "admin").toLowerCase();
+  const admin =
+    db.prepare("SELECT id, password_hash FROM users WHERE role = 'admin' AND LOWER(username) = ?").get(username) ||
+    db.prepare("SELECT id, password_hash FROM users WHERE role = 'admin' ORDER BY id LIMIT 1").get();
+  if (!admin || verifyPassword(resetPassword, admin.password_hash)) return;
+  db.prepare("UPDATE users SET password_hash = ?, status = 'active' WHERE id = ?").run(hashPassword(resetPassword), admin.id);
+  db.prepare("DELETE FROM sessions WHERE user_id = ?").run(admin.id);
+  db.prepare(
+    "INSERT INTO activity_log (user_id, action, entity, entity_id, detail, created_at) VALUES (NULL, 'reset_admin_password', 'user', ?, ?, ?)"
+  ).run(admin.id, "รีเซ็ตรหัสผ่าน Admin จาก ADMIN_RESET_PASSWORD", nowIso());
+  if (isCloudReady()) await pushToSupabase(db);
+  bootstrapCheckedFor = getSupabaseStatus().lastSyncedAt || "local";
 }
 
 function currentUser(req) {
