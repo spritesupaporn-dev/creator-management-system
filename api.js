@@ -3,7 +3,7 @@ import path from "node:path";
 import crypto from "node:crypto";
 import {
   UPLOAD_DIR, MIME_TYPES, nowIso, dateOnly, addDays, httpError,
-  requireFields, isEmail, cleanText, toInt, hashPassword,
+  requireFields, isEmail, cleanText, toInt, hashPassword, verifyPassword, validateNewPassword, parseCookies,
 } from "./lib.js";
 import { BACKUP_DIR, backupDbFile } from "./db.js";
 
@@ -176,6 +176,21 @@ export function buildApi(db) {
     },
     me(ctx) {
       return meData(ctx.user);
+    },
+
+    changeOwnPassword(ctx) {
+      const b = ctx.body || {};
+      if (!verifyPassword(b.current_password, ctx.user.password_hash)) {
+        throw httpError(400, "รหัสผ่านปัจจุบันไม่ถูกต้อง");
+      }
+      const next = validateNewPassword(b.new_password);
+      if (next === String(b.current_password)) throw httpError(400, "รหัสผ่านใหม่ต้องไม่ซ้ำกับรหัสเดิม");
+      db.prepare("UPDATE users SET password_hash = ? WHERE id = ?").run(hashPassword(next), ctx.user.id);
+      // Sign out every other device; keep the session that made this change.
+      const sid = parseCookies(ctx.req).cms_sid || "";
+      db.prepare("DELETE FROM sessions WHERE user_id = ? AND sid <> ?").run(ctx.user.id, sid);
+      log(ctx.user.id, "change_password", "user", ctx.user.id, "เปลี่ยนรหัสผ่านของตัวเอง");
+      return { ok: true };
     },
 
     updateProfile(ctx) {
@@ -1023,7 +1038,7 @@ export function buildApi(db) {
         throw httpError(400, "Username ID ต้องเป็นภาษาอังกฤษ ตัวเลข หรือ . _ - (3–50 ตัวอักษร)");
       }
       if (!isEmail(email)) throw httpError(400, "รูปแบบอีเมลไม่ถูกต้อง");
-      if (String(b.password).length < 8) throw httpError(400, "รหัสผ่านต้องมีอย่างน้อย 8 ตัวอักษร");
+      validateNewPassword(b.password);
       if (!["admin", "finance", "viewer", "creator"].includes(b.role)) throw httpError(400, "บทบาทไม่ถูกต้อง");
       if (db.prepare("SELECT id FROM users WHERE LOWER(username) = LOWER(?)").get(username)) {
         throw httpError(409, "Username ID นี้ถูกใช้งานแล้ว");
@@ -1079,8 +1094,12 @@ export function buildApi(db) {
         const dupE = db.prepare("SELECT id FROM users WHERE LOWER(email) = LOWER(?) AND id <> ?").get(email, id);
         if (dupE) throw httpError(409, "อีเมลนี้ถูกใช้งานแล้ว");
       }
-      if (b.password !== undefined && String(b.password).length > 0 && String(b.password).length < 8) {
-        throw httpError(400, "รหัสผ่านใหม่ต้องมีอย่างน้อย 8 ตัวอักษร");
+      const settingPassword = b.password !== undefined && String(b.password).length > 0;
+      if (settingPassword) {
+        validateNewPassword(b.password);
+        if (id === ctx.user.id && !verifyPassword(b.current_password, ctx.user.password_hash)) {
+          throw httpError(400, "กรุณากรอกรหัสผ่านปัจจุบันให้ถูกต้องก่อนตั้งรหัสใหม่");
+        }
       }
       db.prepare(
         "UPDATE users SET name = COALESCE(?, name), username = COALESCE(?, username), email = COALESCE(?, email), role = COALESCE(?, role), status = COALESCE(?, status) WHERE id = ?"
@@ -1095,10 +1114,15 @@ export function buildApi(db) {
       if (email && target.role === "creator") {
         db.prepare("UPDATE creators SET email = ? WHERE user_id = ?").run(email, id);
       }
-      if (b.password && String(b.password).length >= 8) {
+      if (settingPassword) {
         db.prepare("UPDATE users SET password_hash = ? WHERE id = ?").run(hashPassword(b.password), id);
+        const keepSid = id === ctx.user.id ? (parseCookies(ctx.req).cms_sid || "") : "";
+        db.prepare("DELETE FROM sessions WHERE user_id = ? AND sid <> ?").run(id, keepSid);
       }
-      log(ctx.user.id, "update_user", "user", id, { username, email, role: b.role, status: b.status, resetPassword: !!b.password });
+      if (b.status === "suspended") {
+        db.prepare("DELETE FROM sessions WHERE user_id = ?").run(id);
+      }
+      log(ctx.user.id, "update_user", "user", id, { username, email, role: b.role, status: b.status, resetPassword: settingPassword });
       return { ok: true };
     },
 

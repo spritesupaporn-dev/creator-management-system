@@ -56,6 +56,13 @@ export function isSupabaseEnabled() {
   return Boolean(SUPABASE_URL && SUPABASE_KEY);
 }
 
+// Writes are only safe once this instance has loaded the cloud copy and Supabase is reachable.
+// Otherwise a fresh (empty) instance could push its blank database over the real data.
+export function isCloudReady() {
+  if (!isSupabaseEnabled()) return true;
+  return initialSeedChecked && supabaseHealthy === true;
+}
+
 export function exportDbSnapshot(db) {
   const data = {};
   for (const t of TABLES) {
@@ -162,7 +169,7 @@ export async function pullFromSupabase(db) {
 }
 
 export async function pushToSupabase(db) {
-  if (!isSupabaseEnabled()) return;
+  if (!isSupabaseEnabled() || !initialSeedChecked) return;
   try {
     const payload = exportDbSnapshot(db);
     const updated_at = new Date().toISOString();

@@ -6,6 +6,7 @@ import crypto from "node:crypto";
 import {
   ROOT, UPLOAD_DIR, SESSION_TTL, readJson, sendJson, sendError, sendFile,
   serveStatic, parseCookies, hashPassword, verifyPassword, isEmail, cleanText, nowIso,
+  isKnownDefaultPassword, hasDefaultPasswordHash, validateNewPassword,
 } from "./lib.js";
 import { initDb } from "./db.js";
 import { buildApi } from "./api.js";
@@ -15,6 +16,7 @@ import {
   uploadFileToSupabase,
   ensureFileFromSupabase,
   getSupabaseStatus,
+  isCloudReady,
 } from "./supabase-sync.js";
 
 const PORT = Number(process.env.PORT || 3000);
@@ -22,19 +24,79 @@ const db = initDb();
 const api = buildApi(db);
 fs.mkdirSync(UPLOAD_DIR, { recursive: true });
 
-function createSession(res, userId) {
+function isHttps(req) {
+  return String(req.headers["x-forwarded-proto"] || "").split(",")[0].trim() === "https";
+}
+
+function cookieFlags(req) {
+  return `Path=/; HttpOnly; SameSite=Lax${isHttps(req) ? "; Secure" : ""}`;
+}
+
+function createSession(req, res, userId) {
   const sid = crypto.randomUUID();
   const exp = Date.now() + SESSION_TTL;
   db.prepare("INSERT INTO sessions (sid, user_id, exp, created_at) VALUES (?, ?, ?, ?)").run(
     sid, userId, exp, nowIso()
   );
-  res.setHeader("Set-Cookie", `cms_sid=${sid}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${SESSION_TTL / 1000}`);
+  res.setHeader("Set-Cookie", `cms_sid=${sid}; ${cookieFlags(req)}; Max-Age=${SESSION_TTL / 1000}`);
 }
 
 function destroySession(req, res) {
   const sid = parseCookies(req).cms_sid;
   if (sid) db.prepare("DELETE FROM sessions WHERE sid = ?").run(sid);
-  res.setHeader("Set-Cookie", "cms_sid=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0");
+  res.setHeader("Set-Cookie", `cms_sid=; ${cookieFlags(req)}; Max-Age=0`);
+}
+
+/* ---- Login attempt limit (per instance): 10 failures per 15 minutes per IP + login ---- */
+const FAIL_WINDOW_MS = 15 * 60 * 1000;
+const FAIL_LIMIT = 10;
+const loginFailures = new Map();
+function failureKey(req, loginId) {
+  const ip = String(req.headers["x-forwarded-for"] || req.socket?.remoteAddress || "").split(",")[0].trim();
+  return `${ip}|${String(loginId).toLowerCase()}`;
+}
+function isLockedOut(key) {
+  const rec = loginFailures.get(key);
+  if (!rec) return false;
+  if (Date.now() - rec.first > FAIL_WINDOW_MS) { loginFailures.delete(key); return false; }
+  return rec.count >= FAIL_LIMIT;
+}
+function recordFailure(key) {
+  const rec = loginFailures.get(key);
+  if (!rec || Date.now() - rec.first > FAIL_WINDOW_MS) loginFailures.set(key, { first: Date.now(), count: 1 });
+  else rec.count += 1;
+}
+
+/* ---- One-time admin password reset from the ADMIN_PASSWORD environment variable ----
+   Applies only to admin accounts whose password is still one of the old published defaults,
+   so it cannot overwrite a password the admin has already changed. */
+let bootstrapCheckedFor = undefined;
+async function applyAdminBootstrap() {
+  const newPassword = process.env.ADMIN_PASSWORD || "";
+  if (!newPassword) return;
+  const marker = getSupabaseStatus().lastSyncedAt || "local";
+  if (bootstrapCheckedFor === marker) return;
+  bootstrapCheckedFor = marker;
+  if (newPassword.length < 8 || isKnownDefaultPassword(newPassword)) {
+    console.error("ADMIN_PASSWORD ต้องยาวอย่างน้อย 8 ตัวอักษร และห้ามใช้รหัสตัวอย่างเดิม — ไม่ได้ตั้งรหัสใหม่");
+    return;
+  }
+  const admins = db.prepare("SELECT id, password_hash FROM users WHERE role = 'admin'").all();
+  let changed = 0;
+  for (const a of admins) {
+    if (hasDefaultPasswordHash(a.password_hash)) {
+      db.prepare("UPDATE users SET password_hash = ? WHERE id = ?").run(hashPassword(newPassword), a.id);
+      db.prepare("DELETE FROM sessions WHERE user_id = ?").run(a.id);
+      changed++;
+    }
+  }
+  if (changed) {
+    db.prepare(
+      "INSERT INTO activity_log (user_id, action, entity, entity_id, detail, created_at) VALUES (NULL, 'reset_default_admin_password', 'system', NULL, ?, ?)"
+    ).run(`ตั้งรหัสผ่าน Admin ใหม่จาก ADMIN_PASSWORD (${changed} บัญชี)`, nowIso());
+    if (isCloudReady()) await pushToSupabase(db);
+    bootstrapCheckedFor = getSupabaseStatus().lastSyncedAt || "local";
+  }
 }
 
 function currentUser(req) {
@@ -54,6 +116,7 @@ function currentUser(req) {
 const routes = [
   { m: "GET", p: "/api/me", h: api.me },
   { m: "PUT", p: "/api/me", h: api.updateProfile },
+  { m: "PUT", p: "/api/me/password", h: api.changeOwnPassword },
   { m: "POST", p: "/api/me/channels", h: api.addChannel },
   { m: "PUT", p: "/api/me/channels/:id/primary", h: api.setPrimaryChannel },
   { m: "DELETE", p: "/api/me/channels/:id", h: api.deleteChannel },
@@ -130,6 +193,11 @@ export async function handler(req, res) {
     }
 
     await pullFromSupabase(db);
+    await applyAdminBootstrap();
+
+    if (req.method !== "GET" && !isCloudReady()) {
+      return sendJson(res, 503, { error: "ระบบเชื่อมต่อฐานข้อมูลไม่ได้ชั่วคราว ข้อมูลยังไม่ถูกบันทึก กรุณาลองใหม่อีกครั้งใน 1 นาที" });
+    }
 
     if (req.method === "GET" && /^\/api\/files\/\d+$/.test(pathname)) {
       const user = currentUser(req);
@@ -149,12 +217,23 @@ export async function handler(req, res) {
     if (pathname === "/api/auth/login" && req.method === "POST") {
       const body = await readJson(req);
       const loginId = cleanText(body.username || body.email, 120);
+      const key = failureKey(req, loginId);
+      if (isLockedOut(key)) {
+        return sendJson(res, 429, { error: "ใส่รหัสผ่านผิดหลายครั้งเกินไป กรุณารอ 15 นาทีแล้วลองใหม่" });
+      }
       const user = api.authenticate(loginId, body.password);
       if (!user || !verifyPassword(body.password, user.password_hash)) {
+        recordFailure(key);
         return sendJson(res, 401, { error: "Username ID / อีเมล หรือรหัสผ่านไม่ถูกต้อง" });
       }
+      if (isKnownDefaultPassword(body.password)) {
+        return sendJson(res, 403, {
+          error: "รหัสผ่านเริ่มต้นนี้ถูกปิดใช้งานเพื่อความปลอดภัย กรุณาติดต่อผู้ดูแลระบบเพื่อตั้งรหัสผ่านใหม่",
+        });
+      }
       if (user.status === "suspended") return sendJson(res, 403, { error: "บัญชีนี้ถูกระงับการใช้งาน" });
-      createSession(res, user.id);
+      loginFailures.delete(key);
+      createSession(req, res, user.id);
       db.prepare("UPDATE users SET last_login_at = ? WHERE id = ?").run(nowIso(), user.id);
       await pushToSupabase(db);
       return sendJson(res, 200, api.me({ user, db }));
@@ -174,6 +253,7 @@ export async function handler(req, res) {
         return sendJson(res, 400, { error: "Username ID ต้องเป็นภาษาอังกฤษ ตัวเลข หรือ . _ - (3–50 ตัวอักษร)" });
       }
       if (!isEmail(email)) return sendJson(res, 400, { error: "รูปแบบอีเมลไม่ถูกต้อง" });
+      validateNewPassword(password);
       if (db.prepare("SELECT id FROM users WHERE LOWER(username) = LOWER(?)").get(username)) {
         return sendJson(res, 409, { error: "Username ID นี้ถูกใช้งานแล้ว กรุณาใช้ชื่ออื่น" });
       }
@@ -200,7 +280,7 @@ export async function handler(req, res) {
         ).run(a.id, "ครีเอเตอร์ใหม่สมัคร (รอตรวจสอบ)", `${name} (@${username} / LINE: ${lineId})`, "#/admin/creators", ts);
       }
       const user = db.prepare("SELECT * FROM users WHERE id = ?").get(userId);
-      createSession(res, userId);
+      createSession(req, res, userId);
       await pushToSupabase(db);
       return sendJson(res, 200, api.me({ user, db }));
     }

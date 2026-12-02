@@ -150,6 +150,24 @@ export function verifyPassword(password, stored) {
   }
 }
 
+// Passwords that were published in the old seed code / README. They can never be used to sign in.
+export const KNOWN_DEFAULT_PASSWORDS = ["admin1234", "finance1234", "viewer1234", "demo1234"];
+
+export function isKnownDefaultPassword(password) {
+  return KNOWN_DEFAULT_PASSWORDS.includes(String(password || ""));
+}
+
+export function hasDefaultPasswordHash(stored) {
+  return KNOWN_DEFAULT_PASSWORDS.some((p) => verifyPassword(p, stored));
+}
+
+export function validateNewPassword(password) {
+  const p = String(password || "");
+  if (p.length < 8) throw httpError(400, "รหัสผ่านใหม่ต้องมีอย่างน้อย 8 ตัวอักษร");
+  if (isKnownDefaultPassword(p)) throw httpError(400, "รหัสผ่านนี้เป็นรหัสตัวอย่างที่เคยเผยแพร่ กรุณาตั้งรหัสอื่น");
+  return p;
+}
+
 export function requireFields(body, fields) {
   const missing = fields.filter((f) => body[f] === undefined || body[f] === null || String(body[f]).trim() === "");
   if (missing.length) throw httpError(400, `กรุณากรอกข้อมูลให้ครบ: ${missing.join(", ")}`);

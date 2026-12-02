@@ -1,4 +1,4 @@
-/* Creator Management System — Full Web App & Interactive Demo */
+/* Creator Management System — Web App */
 const app = document.getElementById("app");
 const state = { me: null, current: "", data: {} };
 
@@ -122,6 +122,7 @@ const ICONS = {
   upload: '<path d="M12 16V4"/><path d="m7 9 5-5 5 5"/><path d="M4 20h16"/>',
   file: '<path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5"/>',
   back: '<path d="m15 18-6-6 6-6"/>',
+  key: '<circle cx="7.5" cy="15.5" r="4.5"/><path d="m10.7 12.3 9.8-9.8"/><path d="m17 6 3 3"/><path d="m14.5 8.5 2 2"/>',
   settings: '<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.77 1.05 1.51 1.09H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/>',
 };
 const icon = (n) => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">${ICONS[n] || ""}</svg>`;
@@ -199,6 +200,7 @@ function shellHTML(title, content) {
             <div class="avatar">${e((me.user.name || "U").slice(0, 1))}</div>
             <div><div class="name">${e(me.user.name)}</div><div class="role">${ROLE_LABEL[role] || role}${me.user.username ? ` · @${e(me.user.username)}` : ""}</div></div>
           </div>
+          <button class="btn ghost icon" data-action="change-password" title="เปลี่ยนรหัสผ่าน" aria-label="เปลี่ยนรหัสผ่าน">${icon("key")}</button>
           <button class="btn ghost icon" data-action="logout" title="ออกจากระบบ">${icon("logout")}</button>
         </div>
       </header>
@@ -237,7 +239,7 @@ function authHTML(kind) {
         <div class="sub">${isLogin ? "ใช้ Username ID หรือ อีเมล และรหัสผ่านเพื่อเข้าสู่ระบบ" : "ใช้เวลาประมาณ 1 นาที (แยก Username ID สำหรับล็อกอิน และ LINE ID สำหรับติดต่อ)"}</div>
         <form id="auth-form" autocomplete="on">
           ${isLogin ? `
-          <div class="field"><label>Username ID หรือ อีเมล</label><input type="text" name="email" required autocomplete="username" placeholder="เช่น admin, beauty.pim หรือ you@example.com"></div>
+          <div class="field"><label>Username ID หรือ อีเมล</label><input type="text" name="email" required autocomplete="username" placeholder="เช่น pim01 หรือ you@example.com"></div>
           <div class="field"><label>รหัสผ่าน</label><input type="password" name="password" required minlength="8" autocomplete="current-password" placeholder="รหัสผ่าน"></div>
           ` : `
           <div class="field"><label>ชื่อ-นามสกุล *</label><input type="text" name="name" required autocomplete="name" placeholder="เช่น พิมพ์ชนก ใจดี"></div>
@@ -1441,12 +1443,15 @@ function openUserModal(user = null) {
       <div class="field"><label>${user ? "ตั้งรหัสผ่านใหม่ (อย่างน้อย 8 ตัวอักษร — เว้นว่างหากไม่เปลี่ยน)" : "รหัสผ่าน (อย่างน้อย 8 ตัวอักษร) *"}</label>
         <input type="password" name="password" minlength="8" ${user ? "" : "required"} autocomplete="new-password" placeholder="••••••••">
       </div>
+      ${isSelf ? `<div class="field"><label>รหัสผ่านปัจจุบัน (จำเป็นเมื่อตั้งรหัสผ่านใหม่)</label>
+        <input type="password" name="current_password" autocomplete="current-password" placeholder="••••••••">
+      </div>` : ""}
     </form>`,
     foot: `<button class="btn ghost" data-close>ยกเลิก</button><button class="btn" id="us">บันทึก</button>`,
   });
   $("#us", modal).addEventListener("click", async () => {
     const body = Object.fromEntries(new FormData($("#uf", modal)));
-    if (user && !body.password) delete body.password;
+    if (user && !body.password) { delete body.password; delete body.current_password; }
     try {
       if (user) {
         await api("/api/users/" + user.id, { method: "PUT", body });
@@ -1463,6 +1468,34 @@ function openUserModal(user = null) {
 }
 
 /* ---------------- shared modals ---------------- */
+function openChangePasswordModal() {
+  const modal = openModal({
+    title: "เปลี่ยนรหัสผ่าน",
+    sub: "เมื่อเปลี่ยนแล้ว อุปกรณ์อื่นที่ล็อกอินบัญชีนี้ไว้จะถูกออกจากระบบ",
+    body: `<form id="pwf" autocomplete="on">
+      <input type="text" name="username" autocomplete="username" value="${e(state.me.user.username || state.me.user.email)}" hidden>
+      <div class="field"><label>รหัสผ่านปัจจุบัน *</label><input type="password" name="current_password" required autocomplete="current-password"></div>
+      <div class="field"><label>รหัสผ่านใหม่ (อย่างน้อย 8 ตัวอักษร) *</label><input type="password" name="new_password" required minlength="8" autocomplete="new-password"></div>
+      <div class="field"><label>ยืนยันรหัสผ่านใหม่ *</label><input type="password" name="confirm_password" required minlength="8" autocomplete="new-password"></div>
+      <div id="pw-err" style="color:#b91c1c;font-size:12.5px"></div>
+    </form>`,
+    foot: `<button class="btn ghost" data-close>ยกเลิก</button><button class="btn" id="pw-save">บันทึกรหัสผ่านใหม่</button>`,
+  });
+  $("#pw-save", modal).addEventListener("click", async () => {
+    const form = $("#pwf", modal);
+    const body = Object.fromEntries(new FormData(form));
+    const err = $("#pw-err", modal);
+    if (!body.current_password || !body.new_password) { err.textContent = "กรุณากรอกให้ครบทุกช่อง"; return; }
+    if (body.new_password.length < 8) { err.textContent = "รหัสผ่านใหม่ต้องมีอย่างน้อย 8 ตัวอักษร"; return; }
+    if (body.new_password !== body.confirm_password) { err.textContent = "รหัสผ่านใหม่ทั้งสองช่องไม่ตรงกัน"; return; }
+    try {
+      await api("/api/me/password", { method: "PUT", body: { current_password: body.current_password, new_password: body.new_password } });
+      closeModal();
+      showToast("เปลี่ยนรหัสผ่านเรียบร้อยแล้ว");
+    } catch (ex) { err.textContent = ex.message; }
+  });
+}
+
 function openNotifications() {
   api("/api/notifications").then(async (d) => {
     openModal({
@@ -2079,6 +2112,8 @@ document.addEventListener("click", async (ev) => {
     state.me = null;
     location.hash = "#/login";
     render();
+  } else if (action === "change-password") {
+    openChangePasswordModal();
   } else if (action === "notifications") {
     openNotifications();
   } else if (action === "open-request") {
