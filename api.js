@@ -913,12 +913,14 @@ export function buildApi(db) {
       return {
         stats: {
           pendingRequests: count("SELECT COUNT(*) c FROM requests WHERE status='pending'"),
-          awaitingReview: count("SELECT COUNT(*) c FROM requests WHERE status='clip_submitted'"),
+          awaitingReview: count("SELECT COUNT(DISTINCT r.id) c FROM requests r JOIN clips cl ON cl.request_id = r.id WHERE r.status='clip_submitted' AND cl.status='submitted'"),
           awaitingVerify: count("SELECT COUNT(*) c FROM requests WHERE status='posted'"),
           overdue: count(
             "SELECT COUNT(*) c FROM requests WHERE clip_due_at IS NOT NULL AND substr(clip_due_at, 1, 10) < ? AND status IN ('approved','shipped','received','revision')",
             today
           ),
+          toShip: count("SELECT COUNT(*) c FROM requests WHERE status='approved'"),
+          pendingPayoutCount: count("SELECT COUNT(*) c FROM payouts WHERE status IN ('pending','approved')"),
           pendingPayouts: sum("SELECT COALESCE(SUM(amount),0) s FROM payouts WHERE status IN ('pending','approved')"),
           paidThisMonth: sum("SELECT COALESCE(SUM(amount),0) s FROM payouts WHERE status='paid' AND paid_at >= ?", monthStart),
           totalCreators: count("SELECT COUNT(*) c FROM creators"),

@@ -157,20 +157,20 @@ const staffNav = [
   ]},
   { group: "ข้อมูลและระบบ", items: [
     { href: "#/admin/creators", label: "ครีเอเตอร์", icon: "user" },
-    { href: "#/admin/brands", label: "แบรนด์และแคมเปญ", icon: "tag", roles: ["admin", "viewer"] },
+    { href: "#/admin/brands", label: "แบรนด์และแคมเปญ", short: "แบรนด์", icon: "tag", roles: ["admin", "viewer"] },
     { href: "#/reports", label: "รายงาน", icon: "chart" },
-    { href: "#/admin/activity", label: "ประวัติการใช้งาน", icon: "clock", roles: ["admin", "finance"] },
-    { href: "#/admin/settings", label: "ตั้งค่าและผู้ใช้", icon: "settings", roles: ["admin"] },
+    { href: "#/admin/activity", label: "ประวัติการใช้งาน", short: "ประวัติ", icon: "clock", roles: ["admin", "finance"] },
+    { href: "#/admin/settings", label: "ตั้งค่าและผู้ใช้", short: "ตั้งค่า", icon: "settings", roles: ["admin"] },
   ]},
 ];
 const creatorNav = [
   { group: "งานของฉัน", items: [
     { href: "#/home", label: "ภาพรวม", icon: "home" },
-    { href: "#/browse", label: "ขอสินค้าตัวอย่าง", icon: "tag" },
-    { href: "#/requests", label: "งานของฉัน", icon: "list" },
-    { href: "#/payouts", label: "การเงินของฉัน", icon: "wallet" },
+    { href: "#/browse", label: "ขอสินค้า", short: "ขอสินค้า", icon: "tag" },
+    { href: "#/requests", label: "งานของฉัน", short: "งาน", icon: "list" },
+    { href: "#/payouts", label: "การเงินของฉัน", short: "การเงิน", icon: "wallet" },
   ]},
-  { group: "บัญชี", items: [{ href: "#/profile", label: "โปรไฟล์และเอกสาร", icon: "user" }] },
+  { group: "บัญชี", items: [{ href: "#/profile", label: "โปรไฟล์และเอกสาร", short: "โปรไฟล์", icon: "user" }] },
 ];
 
 function shellHTML(title, content) {
@@ -182,7 +182,7 @@ function shellHTML(title, content) {
     const visible = g.items.filter((i) => !i.roles || i.roles.includes(role));
     if (!visible.length) return "";
     return `<div class="group">${g.group}</div>` +
-      visible.map((i) => `<a href="${i.href}" class="${path === i.href.slice(1) ? "active" : ""}">${icon(i.icon)}<span>${i.label}</span></a>`).join("");
+      visible.map((i) => `<a href="${i.href}" class="${path === i.href.slice(1) ? "active" : ""}">${icon(i.icon)}<span class="lbl-full">${i.label}</span><span class="lbl-short">${i.short || i.label}</span></a>`).join("");
   }).join("");
 
   return `<div class="shell">
@@ -292,41 +292,93 @@ async function pageCreatorHome() {
   const d = await api("/api/creator/dashboard");
   const s = d.stats;
   const cStatus = state.me.creator ? state.me.creator.status : "active";
-  const rows = d.requests.map((r) => `
-    <tr class="clickable" data-action="open-request" data-id="${r.id}">
-      <td class="mono">${e(r.code)}</td>
-      <td><div class="strong">${e(r.brand_name)}</div><div class="sub">${e(r.product_name)}</div></td>
-      <td>${badge(r.status)}${r.overdue ? ' <span class="badge red">เลยกำหนด</span>' : ""}</td>
-      <td>${fdate(r.clip_due_at)}</td>
-      <td class="right">${r.payout ? money(r.payout.amount) : money(r.estimated_payout)}</td>
-    </tr>`).join("");
+  const next = pickNextAction(d.requests);
 
   setContent("ภาพรวม", `
     <div class="page-head">
       <div><h1>สวัสดี ${e(state.me.user.name)}</h1><p>สรุปงานและรายได้ของคุณจากทุกแบรนด์</p></div>
       <a class="btn" href="#/browse">${icon("plus")} ขอสินค้าใหม่</a>
     </div>
-    ${cStatus === "pending" ? `<div class="card" style="border-color:#fcd34d;background:#fffbeb;margin-bottom:14px">
-      <b>บัญชีของคุณอยู่ระหว่างรอแอดมินตรวจสอบ</b>
-      <div class="small">กรุณาตรวจสอบว่ากรอกข้อมูลโปรไฟล์ ช่องทางออนไลน์ เลขบัญชีธนาคาร และเอกสารยืนยันตัวตนครบถ้วนแล้ว</div>
+    ${cStatus === "pending" ? `<div class="notice warn" style="margin-bottom:16px">
+      <div class="strong">บัญชีของคุณอยู่ระหว่างรอแอดมินตรวจสอบ</div>
+      <div class="small muted">ตรวจสอบว่ากรอกโปรไฟล์ ช่องทางออนไลน์ เลขบัญชีธนาคาร และเอกสารยืนยันตัวตนครบแล้ว <a href="#/profile">ไปที่โปรไฟล์</a></div>
     </div>` : ""}
-    <div class="grid cols-4" style="margin-bottom:14px">
-      <div class="stat"><div class="label">งานทั้งหมด</div><div class="value">${s.total}</div><div class="sub">ทุกสถานะ</div></div>
-      <div class="stat warn"><div class="label">กำลังดำเนินการ</div><div class="value">${s.active}</div><div class="sub">รอส่งงาน/รอตรวจ</div></div>
-      <div class="stat"><div class="label">รอจ่ายเงิน</div><div class="value">${money(s.pendingPayout)}</div><div class="sub">หลังตรวจผ่าน</div></div>
-      <div class="stat good"><div class="label">ได้รับแล้ว</div><div class="value">${money(s.paidTotal)}</div><div class="sub">สะสม</div></div>
+    ${next ? `<div class="next-card" style="margin-bottom:16px">
+      <div class="next-label">งานที่ต้องทำต่อ</div>
+      <div class="next-title">${e(next.action)}</div>
+      <div class="next-meta">${e(next.r.brand_name)} · ${e(next.r.product_name)}${next.r.clip_due_at ? ` · กำหนด ${fdate(next.r.clip_due_at)}` : ""}${next.r.overdue ? ' · <span class="next-late">เลยกำหนด</span>' : ""}</div>
+      <button class="btn" data-action="open-request" data-id="${next.r.id}">เปิดงานนี้</button>
+    </div>` : ""}
+    <div class="grid keep-2" style="margin-bottom:16px">
+      <div class="stat"><div class="label">รอรับเงิน</div><div class="value">${money(s.pendingPayout)}</div><div class="sub">หลังแอดมินตรวจผ่าน</div></div>
+      <div class="stat good"><div class="label">ได้รับแล้ว</div><div class="value">${money(s.paidTotal)}</div><div class="sub">ยอดสะสมทั้งหมด</div></div>
     </div>
     <div class="card">
       <div class="card-head"><h3>งานล่าสุด</h3><a href="#/requests" class="small">ดูทั้งหมด</a></div>
-      ${d.requests.length ? `<div class="table-wrap"><table class="data">
-        <tr><th>เลขที่</th><th>แบรนด์ / สินค้า</th><th>สถานะ</th><th>กำหนดส่งคลิป</th><th class="right">ค่าตอบแทน</th></tr>
-        ${rows}
-      </table></div>` : `<div class="empty"><b>ยังไม่มีงาน</b>เริ่มต้นด้วยการกด “ขอสินค้าใหม่”</div>`}
+      ${d.requests.length
+        ? `<div class="job-list">${d.requests.map(jobCardHTML).join("")}</div>`
+        : `<div class="empty"><b>ยังไม่มีงาน</b>เริ่มจากกด "ขอสินค้าใหม่" แล้วเลือกสินค้าที่สนใจ</div>`}
     </div>`);
 }
 
+/* Five steps every job goes through, shown as a progress bar on each job card */
+const JOB_STEPS = ["ขอสินค้า", "รับสินค้า", "ส่งคลิป", "โพสต์", "รับเงิน"];
+function jobStepIndex(r) {
+  if (r.status === "paid") return 5;
+  if (r.status === "verified") return 4;
+  if (r.status === "posted") return 3;
+  if (r.status === "clip_submitted") return r.can && r.can.submitPosted ? 3 : 2;
+  if (["received", "revision"].includes(r.status)) return 2;
+  if (["approved", "shipped"].includes(r.status)) return 1;
+  return 0;
+}
+function jobNextText(r) {
+  if (r.status === "revision") return "แก้ไขคลิปตามคำแนะนำ แล้วส่งใหม่";
+  if (r.can && r.can.receive) return "ยืนยันว่าได้รับสินค้าแล้ว";
+  if (r.can && r.can.submitPosted) return "โพสต์คลิป แล้วส่งลิงก์โพสต์";
+  if (r.can && r.can.submitClip) return "ส่งคลิปให้แอดมินตรวจ";
+  return null;
+}
+function jobWaitText(r) {
+  return {
+    pending: "รอแอดมินอนุมัติคำขอ",
+    clip_submitted: "รอแอดมินตรวจคลิป",
+    posted: "รอแอดมินตรวจลิงก์โพสต์",
+    verified: "รอโอนเงิน",
+    paid: "เสร็จสมบูรณ์",
+    rejected: "คำขอไม่ได้รับอนุมัติ",
+    cancelled: "งานถูกยกเลิก",
+  }[r.status] || "";
+}
+function pickNextAction(list) {
+  const todo = list.filter((r) => jobNextText(r));
+  todo.sort((a, b) => (b.overdue - a.overdue) || String(a.clip_due_at || "9").localeCompare(String(b.clip_due_at || "9")));
+  return todo.length ? { r: todo[0], action: jobNextText(todo[0]) } : null;
+}
+function jobStepsHTML(r) {
+  const at = jobStepIndex(r);
+  const stopped = ["rejected", "cancelled"].includes(r.status);
+  return `<ol class="steps${stopped ? " stopped" : ""}">${JOB_STEPS.map((label, i) =>
+    `<li class="${i < at ? "done" : i === at && !stopped ? "current" : ""}"><span></span><em>${label}</em></li>`).join("")}</ol>`;
+}
+function jobCardHTML(r) {
+  const todo = jobNextText(r);
+  const amount = Number(r.payout ? r.payout.amount : r.estimated_payout) || 0;
+  return `<div class="job" data-action="open-request" data-id="${r.id}" role="button" tabindex="0">
+    <div class="job-top">
+      <div style="min-width:0"><div class="job-brand">${e(r.brand_name)}</div><div class="job-name">${e(r.product_name)}</div></div>
+      ${amount > 0 ? `<div class="job-amt">${money(amount)}</div>` : ""}
+    </div>
+    ${jobStepsHTML(r)}
+    <div class="job-foot">
+      <span class="${todo ? "job-todo" : "muted"}">${e(todo || jobWaitText(r))}</span>
+      <span class="muted">${r.overdue ? '<span class="next-late">เลยกำหนด</span> · ' : ""}${e(r.code)}</span>
+    </div>
+  </div>`;
+}
+
 async function pageBrowse() {
-  setContent("ขอสินค้าตัวอย่าง", `<div class="empty">กำลังโหลด…</div>`);
+  setContent("ขอสินค้า", `<div class="empty">กำลังโหลด…</div>`);
   const [camps, platforms] = await Promise.all([api("/api/browse"), api("/api/platforms")]);
   const channels = state.me.channels || [];
   let brandFilter = "all";
@@ -337,37 +389,40 @@ async function pageBrowse() {
   const draw = () => {
     const filtered = camps.filter((c) =>
       (brandFilter === "all" || c.brand_name === brandFilter) &&
-      (!qSearch || `${c.brand_name} ${c.name} ${c.description || ""}`.toLowerCase().includes(qSearch))
+      (!qSearch || `${c.brand_name} ${c.name} ${c.description || ""} ${c.products.map((p) => p.name).join(" ")}`.toLowerCase().includes(qSearch))
     );
     const cards = filtered.map((c) => {
       const quotaFull = c.max_creators > 0 && c.activeCount >= c.max_creators;
+      const seatsLeft = c.max_creators > 0 ? Math.max(0, c.max_creators - (c.activeCount || 0)) : null;
       return `<div class="camp">
         <div class="top">
           <div class="brand">${e(c.brand_name)}</div>
           <div class="name">${e(c.name)}</div>
-          <div class="desc">${e(c.description || "")}</div>
-          <div class="meta">
-            <span class="tag">${formatCommission(c)}</span>
-            <span class="tag">ถึง ${fdate(c.end_date)}</span>
-            ${c.max_creators ? `<span class="tag">รับ ${c.activeCount || 0}/${c.max_creators} คน</span>` : ""}
+          ${c.description ? `<div class="desc">${e(c.description)}</div>` : ""}
+          <div class="camp-facts">
+            <div><span>ค่าตอบแทน</span><b>${formatCommission(c)}</b></div>
+            <div><span>รับถึง</span><b>${c.end_date ? fdate(c.end_date) : "ไม่กำหนด"}</b></div>
+            ${seatsLeft !== null ? `<div><span>ที่ว่าง</span><b${quotaFull ? ' class="next-late"' : ""}>${quotaFull ? "เต็มแล้ว" : `${seatsLeft} ที่`}</b></div>` : ""}
           </div>
         </div>
         <div class="products">
           ${c.products.map((p) => `
             <div class="prod">
-              <div style="flex:1">
+              <div style="flex:1;min-width:0">
                 <div class="nm">${e(p.name)}</div>
-                <div class="sku">SKU ${e(p.sku || "-")} · คงเหลือ ${p.stock} ชิ้น ${p.sample_url ? `· <a href="${e(p.sample_url)}" target="_blank">🔗 ลิงก์แพลตฟอร์ม</a>` : ""}</div>
+                <div class="sku">${p.stock > 0 ? `เหลือ ${p.stock} ชิ้น` : "หมดสต็อก"}${p.sample_url ? ` · <a href="${e(p.sample_url)}" target="_blank" rel="noopener">ดูสินค้า</a>` : ""}</div>
               </div>
               ${p.myStatus
-                ? `<span class="badge ${(STATUS[p.myStatus] || ["", "gray"])[1]}">${(STATUS[p.myStatus] || [p.myStatus])[0]}</span>`
-                : `<button class="btn sm" data-action="request-product" data-product="${p.id}" data-campaign="${c.id}" ${p.stock <= 0 || quotaFull ? "disabled" : ""}>${p.stock <= 0 ? "หมดสต็อก" : quotaFull ? "เต็มแล้ว" : "ขอสินค้าตัวอย่าง"}</button>`}
+                ? `<a class="prod-status" href="#/requests">ขอแล้ว · ${e((STATUS[p.myStatus] || [p.myStatus])[0])}</a>`
+                : p.stock <= 0 || quotaFull
+                  ? `<span class="prod-status muted">${p.stock <= 0 ? "หมดสต็อก" : "เต็มแล้ว"}</span>`
+                  : `<button class="btn sm" data-action="request-product" data-product="${p.id}" data-campaign="${c.id}">ขอสินค้า</button>`}
             </div>`).join("") || `<div class="small muted">ยังไม่มีสินค้าในแคมเปญนี้</div>`}
         </div>
       </div>`;
     }).join("");
 
-    $("#browse-grid").innerHTML = cards || `<div class="empty"><b>ไม่พบแคมเปญที่ตรงกับเงื่อนไข</b></div>`;
+    $("#browse-grid").innerHTML = cards || `<div class="empty"><b>${camps.length ? "ไม่พบแคมเปญที่ตรงกับคำค้นหา" : "ยังไม่มีแคมเปญที่เปิดรับ"}</b>${camps.length ? "" : "เมื่อแบรนด์เปิดแคมเปญใหม่ จะแสดงที่นี่"}</div>`;
     $$("#brand-chips .chip").forEach((ch) => ch.classList.toggle("active", ch.dataset.brand === brandFilter));
     $$("[data-action=request-product]").forEach((btn) => {
       btn.addEventListener("click", () => {
@@ -378,24 +433,21 @@ async function pageBrowse() {
     });
   };
 
-  setContent("ขอสินค้าตัวอย่าง", `
+  setContent("ขอสินค้า", `
     <div class="page-head">
-      <div><h1>ขอสินค้าตัวอย่าง (ในแพลตฟอร์ม)</h1><p>เลือกแคมเปญและสินค้า กดขอตัวอย่างในแพลตฟอร์ม (เช่น TikTok Shop / Shopee) แล้วแจ้งยืนยันคำขอที่นี่เพื่อให้แอดมินอนุมัติ</p></div>
+      <div><h1>ขอสินค้า</h1><p>เลือกสินค้าที่อยากรีวิว แล้วแจ้งคำขอให้แอดมินอนุมัติ</p></div>
     </div>
-    <div class="card" style="background:#f0fdfa;border-color:#99f6e4;margin-bottom:14px">
-      <div class="strong" style="color:#0f766e;margin-bottom:4px">💡 ขั้นตอนการขอสินค้าตัวอย่างในแพลตฟอร์ม</div>
-      <div class="small" style="color:#115e59">
-        1) กดขอสินค้าตัวอย่างฟรีในแพลตฟอร์ม (เช่น <b>TikTok Shop</b> หรือ <b>Shopee</b>) &nbsp;→&nbsp;
-        2) กดปุ่ม <b>“ขอสินค้าตัวอย่าง”</b> ของสินค้านั้นด้านล่าง พร้อมระบุแพลตฟอร์ม ชื่อช่อง/แอคเคาท์ที่ใช้กดขอ และแนบภาพแคปหน้าจอ &nbsp;→&nbsp;
-        3) แอดมินจะกดอนุมัติในแพลตฟอร์มและในระบบ เพื่อให้คุณส่งคลิปตรวจและรับค่าตอบแทน
-      </div>
-    </div>
+    <ol class="howto">
+      <li><b>1</b><div><div class="strong">กดขอตัวอย่างในแพลตฟอร์ม</div><div class="small muted">เช่น TikTok Shop หรือ Shopee</div></div></li>
+      <li><b>2</b><div><div class="strong">กด "ขอสินค้า" ที่นี่</div><div class="small muted">บอกช่องที่ใช้ และแนบภาพหน้าจอ</div></div></li>
+      <li><b>3</b><div><div class="strong">รอแอดมินอนุมัติ</div><div class="small muted">แล้วทำคลิปส่งเพื่อรับค่าตอบแทน</div></div></li>
+    </ol>
     <div class="toolbar">
       <div class="chips" id="brand-chips">
-        <button class="chip active" data-brand="all">ทุกแบรนด์</button>
-        ${brands.map((b) => `<button class="chip" data-brand="${e(b)}">${e(b)}</button>`).join("")}
+        ${brands.length > 1 ? `<button class="chip active" data-brand="all">ทุกแบรนด์</button>
+        ${brands.map((b) => `<button class="chip" data-brand="${e(b)}">${e(b)}</button>`).join("")}` : ""}
       </div>
-      <div class="search"><span>${icon("search")}</span><input id="browse-search" placeholder="ค้นหาแคมเปญ / แบรนด์ / สินค้า"></div>
+      <div class="search"><span>${icon("search")}</span><input id="browse-search" placeholder="ค้นหาแบรนด์หรือสินค้า"></div>
     </div>
     <div class="camp-grid" id="browse-grid" style="margin-top:14px"></div>`);
 
@@ -408,32 +460,34 @@ function openRequestProductModal(prod, camp, channels, platforms = []) {
   if (!prod || !camp) return;
   const hasChannels = channels && channels.length > 0;
   const modal = openModal({
-    title: `ขอสินค้าตัวอย่าง · ${prod.name}`,
-    sub: `แบรนด์ ${camp.brand_name} · แคมเปญ "${camp.name}"`,
+    title: "ขอสินค้า",
+    sub: `${camp.brand_name} · ${camp.name}`,
     wide: true,
     body: `<form id="req-form">
-      <div class="doc-item" style="background:#f8fafc;border-color:#cbd5e1;margin-bottom:12px;align-items:center">
-        <div style="flex:1">
-          <div class="small muted">สินค้าที่เลือกขอตัวอย่าง</div>
-          <div class="strong" style="font-size:15px">${e(camp.brand_name)} — ${e(prod.name)}</div>
-          <div class="small">รหัส SKU: <span class="mono">${e(prod.sku || "-")}</span> · คงเหลือ ${prod.stock} ชิ้น · ค่าตอบแทน: <b>${formatCommission(camp)}</b></div>
+      <div class="req-product">
+        <div style="flex:1;min-width:0">
+          <div class="strong">${e(prod.name)}</div>
+          <div class="small muted">ค่าตอบแทน ${formatCommission(camp)} · เหลือ ${prod.stock} ชิ้น${prod.sku ? ` · <span class="mono">${e(prod.sku)}</span>` : ""}</div>
         </div>
-        ${prod.sample_url ? `<a class="btn soft sm" href="${e(prod.sample_url)}" target="_blank">🔗 เปิดหน้าสินค้าในแพลตฟอร์ม</a>` : ""}
+        ${prod.sample_url ? `<a class="btn ghost sm" href="${e(prod.sample_url)}" target="_blank" rel="noopener">เปิดหน้าสินค้า</a>` : ""}
       </div>
 
-      <div class="form-grid">
-        <div class="field">
-          <label>วิธีขอรับสินค้าตัวอย่าง *</label>
-          <select name="request_mode" id="rf-mode">
-            <option value="platform_sample">กดขอสินค้าตัวอย่างในแพลตฟอร์ม (TikTok Shop / Shopee ฯลฯ)</option>
-            <option value="direct_ship">ให้แบรนด์จัดส่งตรงตามที่อยู่ในโปรไฟล์</option>
-          </select>
+      <div class="field">
+        <label>รับสินค้าอย่างไร</label>
+        <div class="choice-row">
+          <label class="choice"><input type="radio" name="request_mode" value="platform_sample" checked>
+            <span><b>ขอผ่านแพลตฟอร์ม</b><em>กดขอตัวอย่างฟรีใน TikTok Shop หรือ Shopee แล้ว</em></span></label>
+          <label class="choice"><input type="radio" name="request_mode" value="direct_ship">
+            <span><b>ให้แบรนด์ส่งให้</b><em>ส่งไปที่อยู่ในโปรไฟล์ของคุณ</em></span></label>
         </div>
+      </div>
+
+      <div class="form-grid only-platform">
         <div class="field">
-          <label>แพลตฟอร์มที่กดขอสินค้าตัวอย่าง *</label>
+          <label>แพลตฟอร์มที่กดขอ</label>
           <select name="sample_platform" id="rf-plat">
-            <option value="TikTok Shop">TikTok Shop (กดขอตัวอย่างฟรีในตะกร้า)</option>
-            <option value="Shopee">Shopee Affiliate Sample</option>
+            <option value="TikTok Shop">TikTok Shop</option>
+            <option value="Shopee">Shopee</option>
             <option value="Lazada">Lazada</option>
             <option value="TikTok">TikTok</option>
             <option value="Instagram">Instagram</option>
@@ -441,48 +495,47 @@ function openRequestProductModal(prod, camp, channels, platforms = []) {
             <option value="YouTube">YouTube</option>
           </select>
         </div>
-      </div>
-
-      <div class="field">
-        <label>ช่องทาง / แอคเคาท์ที่ใช้กดขอและโพสต์รีวิว *</label>
-        <select name="channel_id" id="rf-channel" required>
-          ${channels.map((c) => `<option value="${c.id}" ${c.is_primary ? "selected" : ""}>${e(c.channel_name)} · ${e(c.platform_name)}${c.is_primary ? " (ช่องหลัก)" : ""}</option>`).join("")}
-          <option value="new" ${hasChannels ? "" : "selected"}>+ ระบุชื่อช่อง / แอคเคาท์ที่ใช้กดขอในแพลตฟอร์มใหม่ตรงนี้</option>
-        </select>
-      </div>
-
-      <div id="rf-new-channel-wrap" class="card" style="background:#fffbeb;border-color:#fde68a;margin-bottom:12px;display:${hasChannels ? "none" : "block"}">
-        <div class="small strong" style="margin-bottom:6px">ระบุช่องทางของคุณที่ใช้กดขอสินค้าตัวอย่าง (ระบบจะบันทึกเข้าโปรไฟล์ให้อัตโนมัติ)</div>
-        <div class="form-grid">
-          <div class="field"><label>ชื่อช่อง / ชื่อแอคเคาท์ในแพลตฟอร์ม *</label><input name="new_channel_name" id="rf-new-ch-name" value="${e(state.me.creator ? state.me.creator.display_name || "" : "")}" placeholder="เช่น @beauty.pim"></div>
-          <div class="field"><label>ลิงก์ช่อง (ถ้ามี)</label><input name="new_channel_url" placeholder="เช่น https://www.tiktok.com/@beauty.pim"></div>
+        <div class="field">
+          <label>ชื่อแอคเคาท์ที่กดขอ หรือเลขคำขอ</label>
+          <input name="platform_order_ref" value="${e(hasChannels ? channels[0].channel_name : (state.me.creator ? state.me.creator.display_name || "" : ""))}" placeholder="เช่น @beauty.pim">
+          <div class="hint">ให้แอดมินค้นหาคำขอของคุณในแพลตฟอร์มได้</div>
         </div>
       </div>
 
       <div class="form-grid">
         <div class="field">
-          <label>ชื่อแอคเคาท์ที่กดขอ / เลขคำขอตัวอย่างในแพลตฟอร์ม *</label>
-          <input name="platform_order_ref" required value="${e(hasChannels ? channels[0].channel_name : (state.me.creator ? state.me.creator.display_name || "" : ""))}" placeholder="เช่น @beauty.pim หรือเลข Order ตัวอย่างใน TikTok Shop">
-          <div class="hint">เพื่อให้แอดมินค้นหาและกดอนุมัติคำขอตัวอย่างของคุณในระบบหลังบ้านแพลตฟอร์มได้ถูกต้อง</div>
+          <label>ช่องที่จะโพสต์รีวิว</label>
+          <select name="channel_id" id="rf-channel" required>
+            ${channels.map((c) => `<option value="${c.id}" ${c.is_primary ? "selected" : ""}>${e(c.channel_name)} · ${e(c.platform_name)}${c.is_primary ? " (ช่องหลัก)" : ""}</option>`).join("")}
+            <option value="new" ${hasChannels ? "" : "selected"}>เพิ่มช่องใหม่</option>
+          </select>
         </div>
         <div class="field">
-          <label>จำนวนคลิปที่จะทำส่ง *</label>
+          <label>จำนวนคลิป</label>
           <input type="number" name="clip_count" min="1" max="10" value="1" required>
         </div>
       </div>
 
-      <div class="field">
-        <label>แนบภาพแคปหน้าจอที่กดขอสินค้าตัวอย่างในแพลตฟอร์ม (ถ้ามี)</label>
+      <div id="rf-new-channel-wrap" class="sub-panel" style="display:${hasChannels ? "none" : "block"}">
+        <div class="small muted" style="margin-bottom:8px">ช่องนี้จะถูกบันทึกเข้าโปรไฟล์ของคุณด้วย</div>
+        <div class="form-grid">
+          <div class="field"><label>ชื่อช่อง</label><input name="new_channel_name" id="rf-new-ch-name" value="${e(state.me.creator ? state.me.creator.display_name || "" : "")}" placeholder="เช่น @beauty.pim"></div>
+          <div class="field"><label>ลิงก์ช่อง (ถ้ามี)</label><input name="new_channel_url" placeholder="https://www.tiktok.com/@beauty.pim"></div>
+        </div>
+      </div>
+
+      <div class="field only-platform">
+        <label>ภาพหน้าจอตอนกดขอ (ถ้ามี)</label>
         <input type="file" id="rf-proof-file" accept=".jpg,.jpeg,.png,.webp,.pdf">
         <div class="progress" id="rf-proof-prog" style="display:none"><div></div></div>
       </div>
 
       <div class="field">
-        <label>ไอเดียคอนเทนต์ / สคริปต์ / หมายเหตุถึงแอดมิน</label>
-        <textarea name="note" placeholder="เช่น กดขอตัวอย่างใน TikTok Shop เรียบร้อยแล้ว อยากรีวิวสาธิตวิธีชงดื่มตอนเช้า"></textarea>
+        <label>ไอเดียคอนเทนต์ หรือข้อความถึงแอดมิน (ถ้ามี)</label>
+        <textarea name="note" placeholder="เช่น อยากรีวิวการใช้งานตอนเช้า"></textarea>
       </div>
     </form>`,
-    foot: `<button class="btn ghost" data-close>ยกเลิก</button><button class="btn" id="req-submit">ยืนยันการขอสินค้าตัวอย่าง</button>`,
+    foot: `<button class="btn ghost" data-close>ยกเลิก</button><button class="btn" id="req-submit">ส่งคำขอ</button>`,
   });
 
   let sampleProofId = null;
@@ -491,6 +544,14 @@ function openRequestProductModal(prod, camp, channels, platforms = []) {
   chSelect.addEventListener("change", () => {
     newChWrap.style.display = chSelect.value === "new" ? "block" : "none";
   });
+  // Platform fields only matter when the sample is requested through a platform
+  const modeOf = () => ($('input[name="request_mode"]:checked', modal) || {}).value;
+  const syncMode = () => {
+    const platform = modeOf() !== "direct_ship";
+    $$(".only-platform", modal).forEach((el) => { el.style.display = platform ? "" : "none"; });
+  };
+  $$('input[name="request_mode"]', modal).forEach((r) => r.addEventListener("change", syncMode));
+  syncMode();
 
   $("#rf-proof-file", modal).addEventListener("change", async (ev) => {
     const file = ev.target.files[0];
@@ -511,16 +572,17 @@ function openRequestProductModal(prod, camp, channels, platforms = []) {
     if (fd.channel_id === "new" && !String(fd.new_channel_name || "").trim()) {
       return showToast("กรุณาระบุชื่อช่อง / แอคเคาท์ที่ใช้กดขอสินค้า", "err");
     }
-    if (!String(fd.platform_order_ref || "").trim()) {
-      return showToast("กรุณาระบุชื่อแอคเคาท์หรือเลขคำขอตัวอย่างในแพลตฟอร์ม", "err");
+    if (fd.request_mode !== "direct_ship" && !String(fd.platform_order_ref || "").trim()) {
+      return showToast("กรุณาระบุชื่อแอคเคาท์ที่กดขอ หรือเลขคำขอในแพลตฟอร์ม", "err");
     }
+    if (fd.request_mode === "direct_ship") delete fd.platform_order_ref;
     try {
       await api("/api/requests", {
         method: "POST",
         body: { ...fd, product_id: prod.id, sample_proof_id: sampleProofId },
       });
       closeModal();
-      showToast("แจ้งขอสินค้าตัวอย่างเรียบร้อยแล้ว รอแอดมินอนุมัติในแพลตฟอร์มและในระบบ");
+      showToast("ส่งคำขอแล้ว รอแอดมินอนุมัติ");
       await refreshMe();
       render();
     } catch (err) { showToast(err.message, "err"); }
@@ -530,66 +592,119 @@ function openRequestProductModal(prod, camp, channels, platforms = []) {
 async function pageMyRequests() {
   setContent("งานของฉัน", `<div class="empty">กำลังโหลด…</div>`);
   const list = await api("/api/requests");
-  let filter = "all";
+  // Four plain groups instead of one tab per status
+  const groupOf = (r) => {
+    if (jobNextText(r)) return "todo";
+    if (r.status === "paid") return "done";
+    if (["rejected", "cancelled"].includes(r.status)) return "closed";
+    return "waiting";
+  };
   const tabs = [
-    ["all", "ทั้งหมด"], ["pending", "รอตรวจสอบ"], ["approved", "อนุมัติแล้ว"],
-    ["shipped", "จัดส่งแล้ว"], ["received", "รับสินค้าแล้ว"],
-    ["clip_submitted", "ส่งคลิปแล้ว"], ["revision", "ต้องแก้ไข"],
-    ["posted", "โพสต์แล้ว"], ["verified", "ตรวจผ่าน"], ["paid", "จ่ายแล้ว"],
+    ["todo", "ต้องทำ"], ["waiting", "รอแอดมิน"], ["done", "เสร็จแล้ว"], ["all", "ทั้งหมด"],
   ];
+  const count = (g) => g === "all" ? list.length : list.filter((r) => groupOf(r) === g).length;
+  const emptyText = {
+    todo: "ไม่มีงานที่ต้องทำตอนนี้",
+    waiting: "ไม่มีงานที่รอแอดมิน",
+    done: "ยังไม่มีงานที่ได้รับเงินแล้ว",
+    all: "ยังไม่มีงาน",
+  };
+  let filter = count("todo") ? "todo" : "all";
 
   const draw = () => {
-    const rows = list.filter((r) => filter === "all" || r.status === filter).map((r) => `
-      <tr class="clickable" data-action="open-request" data-id="${r.id}">
-        <td class="mono">${e(r.code)}</td>
-        <td><div class="strong">${e(r.brand_name)}</div><div class="sub">${e(r.product_name)}</div></td>
-        <td>${badge(r.status)}${r.overdue ? ' <span class="badge red">เลยกำหนด</span>' : ""}</td>
-        <td>${r.clip_due_at ? fdate(r.clip_due_at) : "—"}</td>
-        <td class="right">${r.payout ? money(r.payout.amount) : money(r.estimated_payout)}</td>
-      </tr>`).join("");
-    $("#req-table").innerHTML = rows || `<tr><td colspan="5"><div class="empty">ไม่พบงานในสถานะนี้</div></td></tr>`;
-    $$("#req-tabs .chip").forEach((c) => c.classList.toggle("active", c.dataset.filter === filter));
+    const shown = list.filter((r) => filter === "all" || groupOf(r) === filter);
+    if (filter === "todo") {
+      shown.sort((a, b) => (b.overdue - a.overdue) || String(a.clip_due_at || "9").localeCompare(String(b.clip_due_at || "9")));
+    }
+    $("#req-list").innerHTML = shown.length
+      ? `<div class="job-list">${shown.map(jobCardHTML).join("")}</div>`
+      : `<div class="empty"><b>${emptyText[filter]}</b>${list.length ? "" : `เริ่มจากกด "ขอสินค้าใหม่" แล้วเลือกสินค้าที่สนใจ`}</div>`;
+    $$("#req-tabs .seg-btn").forEach((c) => {
+      const on = c.dataset.filter === filter;
+      c.classList.toggle("active", on);
+      c.setAttribute("aria-selected", on ? "true" : "false");
+    });
   };
 
   setContent("งานของฉัน", `
-    <div class="page-head"><div><h1>งานของฉัน</h1><p>ติดตามสถานะทุกงานและส่งผลงาน (คลิกที่รายการเพื่อดูรายละเอียดหรือส่งงาน)</p></div><a class="btn" href="#/browse">${icon("plus")} ขอสินค้าใหม่</a></div>
-    <div class="chips" id="req-tabs" style="margin-bottom:14px">
-      ${tabs.map(([v, l]) => `<button class="chip" data-filter="${v}">${l}</button>`).join("")}
+    <div class="page-head"><div><h1>งานของฉัน</h1><p>กดที่งานเพื่อดูรายละเอียด ส่งคลิป หรือส่งลิงก์โพสต์</p></div><a class="btn" href="#/browse">${icon("plus")} ขอสินค้าใหม่</a></div>
+    <div class="seg" id="req-tabs" role="tablist" style="margin-bottom:14px">
+      ${tabs.map(([v, l]) => `<button class="seg-btn" role="tab" data-filter="${v}">${l}<span class="seg-count">${count(v)}</span></button>`).join("")}
     </div>
-    <div class="card"><div class="table-wrap"><table class="data">
-      <thead><tr><th>เลขที่</th><th>แบรนด์ / สินค้า</th><th>สถานะ</th><th>กำหนดส่งคลิป</th><th class="right">ค่าตอบแทน</th></tr></thead>
-      <tbody id="req-table"></tbody>
-    </table></div></div>`);
+    <div class="card" id="req-list"></div>`);
 
-  $$("#req-tabs .chip").forEach((c) => c.addEventListener("click", () => { filter = c.dataset.filter; draw(); }));
+  $$("#req-tabs .seg-btn").forEach((c) => c.addEventListener("click", () => { filter = c.dataset.filter; draw(); }));
   draw();
 }
 
 async function pageMyPayouts() {
   setContent("การเงินของฉัน", `<div class="empty">กำลังโหลด…</div>`);
-  const list = await api("/api/payouts");
-  const paid = list.filter((p) => p.status === "paid").reduce((s, p) => s + p.amount, 0);
-  const pending = list.filter((p) => ["pending", "approved"].includes(p.status)).reduce((s, p) => s + p.amount, 0);
+  const [list, me] = await Promise.all([api("/api/payouts"), api("/api/me")]);
+  state.me = me;
+  const c = me.creator || {};
+  const upcoming = list.filter((p) => ["pending", "approved"].includes(p.status));
+  const history = list.filter((p) => !["pending", "approved"].includes(p.status));
+  const paid = list.filter((p) => p.status === "paid").reduce((s, p) => s + Number(p.amount || 0), 0);
+  const pending = upcoming.reduce((s, p) => s + Number(p.amount || 0), 0);
+
+  // Show only the last 4 digits of the account number
+  const acctDigits = String(c.bank_account_no || "").replace(/\D/g, "");
+  const hasBank = !!(c.bank_name && acctDigits);
+  const bankBox = hasBank
+    ? `<div class="bank-box">
+        <div><div class="bank-label">บัญชีรับเงิน</div>
+          <div class="bank-name">${e(c.bank_name)} · ลงท้าย ${e(acctDigits.slice(-4))}</div>
+          <div class="small muted">${e(c.bank_account_name || "")}</div></div>
+        <a class="btn ghost sm" href="#/profile">แก้ไข</a>
+      </div>`
+    : `<div class="notice warn">
+        <div class="strong">ยังไม่ได้กรอกบัญชีรับเงิน</div>
+        <div class="small muted">แอดมินจะโอนเงินไม่ได้จนกว่าจะกรอกธนาคาร เลขบัญชี และชื่อบัญชี <a href="#/profile">ไปที่โปรไฟล์</a></div>
+      </div>`;
+
+  const statusText = (p) => ({
+    pending: "รอโอน", approved: "อนุมัติแล้ว รอโอน", paid: "โอนแล้ว", cancelled: "ยกเลิก",
+  }[p.status] || p.status);
+  const row = (p) => {
+    const when = p.status === "paid"
+      ? `โอนเมื่อ ${fdate(p.paid_at)}`
+      : p.status === "cancelled" ? "" : p.due_date ? `กำหนดโอน ${fdate(p.due_date)}` : "";
+    const proof = p.slip_url
+      ? `<a href="${p.slip_url}" target="_blank" rel="noopener">ดูสลิป</a>`
+      : p.ref_no ? `<span class="mono">อ้างอิง ${e(p.ref_no)}</span>` : "";
+    return `<div class="pay-row${p.status === "cancelled" ? " cancelled" : ""}">
+      <div class="pay-main">
+        <div class="pay-title">${e(p.brand_name || p.note || "รายการพิเศษ")}</div>
+        <div class="pay-sub">${p.request_code ? `<span class="pay-code">${e(p.request_code)}</span> · ` : ""}${e(PAYOUT_TYPE_LABEL[p.type] || p.type)}</div>
+      </div>
+      <div class="pay-side">
+        <div class="pay-amt">${money(p.amount)}</div>
+        <div class="pay-status s-${e(p.status)}">${statusText(p)}</div>
+      </div>
+      <div class="pay-foot">
+        <span>${when}${p.overdue ? ' · <span class="next-late">เลยกำหนด</span>' : ""}</span>
+        <span>${proof}</span>
+      </div>
+    </div>`;
+  };
 
   setContent("การเงินของฉัน", `
-    <div class="page-head"><div><h1>การเงินของฉัน</h1><p>ประวัติการจ่ายเงินและสลิปโอน</p></div></div>
-    <div class="grid cols-3" style="margin-bottom:14px">
-      <div class="stat good"><div class="label">ได้รับแล้ว</div><div class="value">${money(paid)}</div></div>
-      <div class="stat warn"><div class="label">รอจ่าย</div><div class="value">${money(pending)}</div></div>
-      <div class="stat"><div class="label">จำนวนรายการ</div><div class="value">${list.length}</div></div>
+    <div class="page-head"><div><h1>การเงินของฉัน</h1><p>ยอดที่รอรับ ประวัติการโอน และสลิป</p></div></div>
+    <div class="grid keep-2" style="margin-bottom:16px">
+      <div class="stat"><div class="label">รอรับเงิน</div><div class="value">${money(pending)}</div><div class="sub">${upcoming.length} รายการ</div></div>
+      <div class="stat good"><div class="label">ได้รับแล้ว</div><div class="value">${money(paid)}</div><div class="sub">ยอดสะสมทั้งหมด</div></div>
     </div>
-    <div class="card"><div class="table-wrap"><table class="data">
-      <tr><th>เลขที่</th><th>งาน / รายละเอียด</th><th>ประเภท</th><th class="right">ยอดเงิน</th><th>กำหนดจ่าย</th><th>สถานะ</th><th>หลักฐาน</th></tr>
-      ${list.map((p) => `<tr>
-        <td class="mono">${e(p.code)}</td>
-        <td><div class="strong">${e(p.request_code || "รายการพิเศษ")}</div><div class="sub">${e(p.brand_name || p.note || "")}</div></td>
-        <td>${e(PAYOUT_TYPE_LABEL[p.type] || p.type)}</td>
-        <td class="right strong">${money(p.amount)}</td>
-        <td>${fdate(p.due_date)}</td>
-        <td>${p.status === "paid" ? '<span class="badge green">จ่ายแล้ว</span>' : p.status === "approved" ? '<span class="badge blue">อนุมัติจ่ายแล้ว</span>' : p.status === "cancelled" ? '<span class="badge red">ยกเลิก</span>' : '<span class="badge amber">รอจ่าย</span>'}</td>
-        <td>${p.slip_url ? `<a href="${p.slip_url}" target="_blank">ดูสลิป</a>` : p.ref_no ? `<span class="small mono">${e(p.ref_no)}</span>` : "—"}</td>
-      </tr>`).join("") || `<tr><td colspan="7"><div class="empty">ยังไม่มีรายการจ่ายเงิน</div></td></tr>`}
-    </table></div></div>`);
+    <div style="margin-bottom:16px">${bankBox}</div>
+    <div class="card" style="margin-bottom:16px">
+      <div class="card-head"><h3>รอรับเงิน</h3></div>
+      ${upcoming.length ? `<div class="pay-list">${upcoming.map(row).join("")}</div>`
+        : `<div class="empty"><b>ไม่มียอดที่รอรับ</b>เมื่อแอดมินตรวจงานผ่าน ยอดเงินจะแสดงที่นี่</div>`}
+    </div>
+    <div class="card">
+      <div class="card-head"><h3>ประวัติการรับเงิน</h3></div>
+      ${history.length ? `<div class="pay-list">${history.map(row).join("")}</div>`
+        : `<div class="empty"><b>ยังไม่มีประวัติการรับเงิน</b></div>`}
+    </div>`);
 }
 
 async function pageProfile() {
@@ -601,87 +716,134 @@ async function pageProfile() {
 
   const docsBlock = (kind, title, note, files) => `
     <div class="doc-card">
-      <div class="ttl">${title}</div>
-      <div class="small muted">${note}</div>
-      <div class="doc-list">
-        ${files.map((f) => `<div class="doc-item">${icon("file")}<span class="nm">${e(f.name)}</span>
-          <a class="small" href="${f.url}" target="_blank">เปิดดู</a></div>`).join("") || `<div class="small muted">ยังไม่มีไฟล์</div>`}
+      <div class="doc-head">
+        <div style="min-width:0"><div class="ttl">${title}</div><div class="small muted">${note}</div></div>
+        <span class="doc-state ${files.length ? "ok" : ""}">${files.length ? "อัปโหลดแล้ว" : "ยังไม่มี"}</span>
       </div>
-      <div style="margin-top:9px">
+      ${files.length ? `<div class="doc-list">
+        ${files.map((f) => `<div class="doc-item">${icon("file")}<span class="nm">${e(f.name)}</span>
+          <a class="small" href="${f.url}" target="_blank" rel="noopener">เปิดดู</a></div>`).join("")}
+      </div>` : ""}
+      <div style="margin-top:10px">
         <input type="file" id="doc-${kind}" accept=".jpg,.jpeg,.png,.webp,.pdf" style="display:none">
-        <button class="btn soft sm" data-upload-doc="${kind}">${icon("upload")} อัปโหลด</button>
+        <button class="btn ${files.length ? "ghost" : "soft"} sm" data-upload-doc="${kind}">${icon("upload")} ${files.length ? "อัปโหลดไฟล์ใหม่" : "อัปโหลด"}</button>
         <div class="progress" id="prog-${kind}" style="display:none"><div></div></div>
       </div>
     </div>`;
 
-  setContent("โปรไฟล์และเอกสาร", `
+  // What the admin needs before approving the account
+  const checklist = [
+    ["sec-personal", "ข้อมูลส่วนตัวและที่อยู่", !!(c.full_name && c.phone && c.line_id && c.address)],
+    ["sec-channels", "ช่องทางออนไลน์อย่างน้อย 1 ช่อง", me.channels.length > 0],
+    ["sec-bank", "บัญชีรับเงิน", !!(c.bank_name && c.bank_account_no && c.bank_account_name)],
+    ["sec-docs", "หน้า Book Bank", (me.docs.book_bank || []).length > 0],
+    ["sec-docs", "สำเนาบัตรประชาชน", (me.docs.id_card || []).length > 0],
+  ];
+  const doneCount = checklist.filter((x) => x[2]).length;
+  const statusLine = c.status === "active"
+    ? `<span class="acct-state ok">บัญชีอนุมัติแล้ว</span>`
+    : c.status === "suspended"
+      ? `<span class="acct-state bad">บัญชีถูกระงับ</span>`
+      : `<span class="acct-state">รอแอดมินตรวจสอบ</span>`;
+  const opt = `<span class="opt">(ถ้ามี)</span>`;
+
+  setContent("โปรไฟล์", `
     <div class="page-head">
-      <div><h1>โปรไฟล์และเอกสาร</h1><p>ข้อมูลนี้ใช้ให้ทีมงานติดต่อ จัดส่งสินค้า และโอนเงินให้คุณ</p></div>
-      <div>${c.status === "active" ? '<span class="badge green">บัญชีอนุมัติแล้ว</span>' : c.status === "suspended" ? '<span class="badge red">บัญชีถูกระงับ</span>' : '<span class="badge amber">รอแอดมินตรวจสอบ</span>'}</div>
+      <div><h1>โปรไฟล์และเอกสาร</h1><p>ใช้ติดต่อ ส่งสินค้า และโอนเงินให้คุณ</p></div>
     </div>
+
+    <div class="card profile-check">
+      <div class="card-head">
+        <h3>ความครบถ้วนของข้อมูล</h3>
+        ${statusLine}
+      </div>
+      <div class="check-bar"><div style="width:${(doneCount / checklist.length) * 100}%"></div></div>
+      ${doneCount === checklist.length
+        ? `<div class="small muted" style="margin-top:6px">ข้อมูลครบทั้ง ${checklist.length} รายการแล้ว</div>`
+        : `<div class="small muted" style="margin:6px 0 10px">กรอกแล้ว ${doneCount} จาก ${checklist.length} รายการ · กดรายการที่ยังไม่ครบเพื่อไปกรอก</div>
+      <ul class="check-list">
+        ${checklist.map(([id, label, ok]) => `<li class="${ok ? "ok" : ""}"><a href="#${id}" data-jump="${id}"><span class="tick"></span>${label}</a></li>`).join("")}
+      </ul>`}
+    </div>
+
     <div class="grid side">
       <div>
-        <div class="card">
+        <div class="card" id="sec-personal">
           <div class="card-head"><h3>ข้อมูลส่วนตัว</h3></div>
           <form id="personal-form">
             <div class="form-grid">
-              <div class="field"><label>ชื่อ-นามสกุลจริง *</label><input name="full_name" required value="${e(c.full_name || "")}"></div>
-              <div class="field"><label>ชื่อช่อง / ชื่อที่ใช้แสดง *</label><input name="display_name" required value="${e(c.display_name || "")}"></div>
-              <div class="field"><label>Username ID (สำหรับเข้าสู่ระบบ) *</label><input name="username" required value="${e(me.user.username || "")}" placeholder="เช่น beauty.pim"></div>
-              <div class="field"><label>LINE ID (สำหรับติดต่อประสานงาน) *</label><input name="line_id" required autocomplete="off" value="${e(c.line_id || "")}"></div>
-              <div class="field"><label>เบอร์โทรศัพท์ *</label><input name="phone" required value="${e(c.phone || "")}"></div>
-              <div class="field"><label>อีเมล *</label><input type="email" name="email" required value="${e(c.email || me.user.email)}"></div>
-              <div class="field full"><label>ที่อยู่สำหรับจัดส่งสินค้า *</label><textarea name="address" required>${e(c.address || "")}</textarea></div>
+              <div class="field"><label>ชื่อ-นามสกุลจริง</label><input name="full_name" required value="${e(c.full_name || "")}"></div>
+              <div class="field"><label>ชื่อที่ใช้แสดง</label><input name="display_name" required value="${e(c.display_name || "")}"></div>
+              <div class="field"><label>เบอร์โทรศัพท์</label><input type="tel" name="phone" required value="${e(c.phone || "")}"></div>
+              <div class="field"><label>LINE ID</label><input name="line_id" required autocomplete="off" value="${e(c.line_id || "")}"></div>
+              <div class="field"><label>อีเมล</label><input type="email" name="email" required value="${e(c.email || me.user.email)}"></div>
+              <div class="field"><label>ชื่อผู้ใช้ (ใช้เข้าสู่ระบบ)</label><input name="username" required value="${e(me.user.username || "")}" placeholder="เช่น beauty.pim"></div>
+              <div class="field full"><label>ที่อยู่สำหรับส่งสินค้า</label><textarea name="address" required>${e(c.address || "")}</textarea></div>
             </div>
-            <button class="btn" type="submit">บันทึกข้อมูลส่วนตัว</button>
+            <button class="btn" type="submit">บันทึก</button>
           </form>
         </div>
 
-        <div class="card">
-          <div class="card-head"><h3>ช่องทางออนไลน์</h3><span class="small muted">${me.channels.length} ช่องทาง</span></div>
-          ${me.channels.map((ch) => `<div class="doc-item" style="margin-bottom:6px">
-            <div style="flex:1">
-              <div class="strong small">${e(ch.channel_name)} · ${e(ch.platform_name)} ${ch.is_primary ? '<span class="badge green" style="font-size:10px;padding:1px 6px">ช่องหลัก</span>' : ""}${ch.category ? ` <span class="tag">${e(ch.category)}</span>` : ""}</div>
-              <div class="small muted">${ch.channel_url ? `<a href="${e(ch.channel_url)}" target="_blank">${e(ch.channel_url)}</a> · ` : ""}ผู้ติดตาม ${Number(ch.followers || 0).toLocaleString("th-TH")} · ยอดชมเฉลี่ย ${Number(ch.avg_views || 0).toLocaleString("th-TH")}</div>
+        <div class="card" id="sec-channels">
+          <div class="card-head"><h3>ช่องทางออนไลน์</h3><button class="btn soft sm" id="add-channel-toggle" type="button">${icon("plus")} เพิ่มช่อง</button></div>
+          ${me.channels.length ? `<div class="ch-list">${me.channels.map((ch) => `<div class="ch-row">
+            <div class="ch-main">
+              <div class="ch-name">${e(ch.channel_name)}${ch.is_primary ? ' <span class="ch-primary">ช่องหลัก</span>' : ""}</div>
+              <div class="small muted">${e(ch.platform_name)} · ผู้ติดตาม ${Number(ch.followers || 0).toLocaleString("th-TH")}${ch.avg_views ? ` · ยอดชมเฉลี่ย ${Number(ch.avg_views).toLocaleString("th-TH")}` : ""}${ch.category ? ` · ${e(ch.category)}` : ""}</div>
+              ${ch.channel_url ? `<a class="small ch-url" href="${e(ch.channel_url)}" target="_blank" rel="noopener">${e(ch.channel_url)}</a>` : ""}
             </div>
-            ${ch.is_primary ? "" : `<button class="btn soft sm" data-primary-channel="${ch.id}">ตั้งเป็นช่องหลัก</button>`}
-            <button class="btn ghost sm" data-del-channel="${ch.id}">ลบ</button>
-          </div>`).join("") || `<div class="small muted" style="margin-bottom:8px">ยังไม่มีช่องทาง</div>`}
-          <div class="divider"></div>
-          <form id="channel-form">
+            <div class="ch-actions">
+              ${ch.is_primary ? "" : `<button class="btn ghost sm" data-primary-channel="${ch.id}">ตั้งเป็นช่องหลัก</button>`}
+              <button class="btn ghost sm" data-del-channel="${ch.id}">ลบ</button>
+            </div>
+          </div>`).join("")}</div>` : `<div class="small muted">ยังไม่มีช่องทาง กด "เพิ่มช่อง" เพื่อเพิ่มช่อง TikTok, Instagram หรืออื่นๆ</div>`}
+          <form id="channel-form" class="sub-panel" style="margin:14px 0 0;display:${me.channels.length ? "none" : "block"}">
             <div class="form-grid">
-              <div class="field"><label>แพลตฟอร์ม *</label><select name="platform_id">${platforms.map((p) => `<option value="${p.id}">${e(p.name)}${p.url_pattern ? ` (${p.url_pattern})` : ""}</option>`).join("")}</select></div>
-              <div class="field"><label>ชื่อช่อง *</label><input name="channel_name" placeholder="@yourname" required></div>
-              <div class="field full"><label>ลิงก์ช่อง *</label><input name="channel_url" placeholder="https://www.tiktok.com/@yourname" required></div>
-              <div class="field"><label>จำนวนผู้ติดตาม *</label><input type="number" name="followers" min="0" value="0" required></div>
-              <div class="field"><label>ยอดชมเฉลี่ย/คลิป</label><input type="number" name="avg_views" min="0" value="0"></div>
-              <div class="field full"><label>หมวดหมู่เนื้อหา</label><input name="category" placeholder="เช่น ความงาม / อาหาร / ไลฟ์สไตล์"></div>
+              <div class="field"><label>แพลตฟอร์ม</label><select name="platform_id">${platforms.map((p) => `<option value="${p.id}">${e(p.name)}</option>`).join("")}</select></div>
+              <div class="field"><label>ชื่อช่อง</label><input name="channel_name" placeholder="@yourname" required></div>
+              <div class="field full"><label>ลิงก์ช่อง</label><input name="channel_url" placeholder="https://www.tiktok.com/@yourname" required></div>
+              <div class="field"><label>จำนวนผู้ติดตาม</label><input type="number" name="followers" min="0" value="0" required></div>
+              <div class="field"><label>ยอดชมเฉลี่ยต่อคลิป ${opt}</label><input type="number" name="avg_views" min="0" value="0"></div>
+              <div class="field full"><label>หมวดหมู่เนื้อหา ${opt}</label><input name="category" placeholder="เช่น ความงาม อาหาร ไลฟ์สไตล์"></div>
             </div>
-            <button class="btn soft" type="submit">${icon("plus")} เพิ่มช่องทาง</button>
+            <div style="padding-bottom:14px"><button class="btn" type="submit">เพิ่มช่อง</button></div>
           </form>
         </div>
       </div>
 
       <div>
-        <div class="card">
-          <div class="card-head"><h3>ข้อมูลรับเงิน</h3></div>
+        <div class="card" id="sec-bank">
+          <div class="card-head"><h3>บัญชีรับเงิน</h3></div>
           <form id="bank-form">
-            <div class="field"><label>ธนาคาร *</label><input name="bank_name" value="${e(c.bank_name || "")}" placeholder="เช่น ธนาคารกสิกรไทย" required></div>
-            <div class="field"><label>เลขบัญชี *</label><input name="bank_account_no" value="${e(c.bank_account_no || "")}" required></div>
-            <div class="field"><label>ชื่อบัญชี *</label><input name="bank_account_name" value="${e(c.bank_account_name || "")}" required></div>
-            <div class="field"><label>เลขบัตรประชาชน / ผู้เสียภาษี</label><input name="id_card_no" value="${e(c.id_card_no || "")}"></div>
-            <button class="btn" type="submit">บันทึกข้อมูลบัญชี</button>
+            <div class="field"><label>ธนาคาร</label><input name="bank_name" value="${e(c.bank_name || "")}" placeholder="เช่น ธนาคารกสิกรไทย" required></div>
+            <div class="field"><label>เลขบัญชี</label><input name="bank_account_no" inputmode="numeric" value="${e(c.bank_account_no || "")}" required></div>
+            <div class="field"><label>ชื่อบัญชี</label><input name="bank_account_name" value="${e(c.bank_account_name || "")}" required></div>
+            <div class="field"><label>เลขบัตรประชาชน หรือเลขผู้เสียภาษี ${opt}</label><input name="id_card_no" inputmode="numeric" value="${e(c.id_card_no || "")}"></div>
+            <button class="btn" type="submit">บันทึก</button>
           </form>
         </div>
-        <div class="card">
+        <div class="card" id="sec-docs">
           <div class="card-head"><h3>เอกสารยืนยันตัวตน</h3></div>
           <div style="display:grid;gap:10px">
-            ${docsBlock("book_bank", "หน้า Book Bank", "สำเนาหน้าสมุดบัญชีหรือภาพหน้าจอแอปธนาคารที่เห็นชื่อและเลขบัญชี", me.docs.book_bank || [])}
-            ${docsBlock("id_card", "สำเนาบัตรประชาชน", "รูปถ่ายหรือสแกนบัตรประชาชนด้านหน้า (ข้อมูลถูกจำกัดการเข้าถึงตาม PDPA)", me.docs.id_card || [])}
+            ${docsBlock("book_bank", "หน้า Book Bank", "หน้าสมุดบัญชี หรือภาพหน้าจอแอปธนาคารที่เห็นชื่อและเลขบัญชี", me.docs.book_bank || [])}
+            ${docsBlock("id_card", "สำเนาบัตรประชาชน", "ด้านหน้าบัตร เปิดดูได้เฉพาะทีมงานที่เกี่ยวข้อง ตาม PDPA", me.docs.id_card || [])}
           </div>
         </div>
       </div>
     </div>`);
+
+  $("#add-channel-toggle").addEventListener("click", () => {
+    const f = $("#channel-form");
+    const show = f.style.display === "none";
+    f.style.display = show ? "block" : "none";
+    if (show) f.querySelector('[name="channel_name"]').focus();
+  });
+  // Checklist links scroll to the section without changing the page route
+  $$("[data-jump]").forEach((a) => a.addEventListener("click", (ev) => {
+    ev.preventDefault();
+    const target = document.getElementById(a.dataset.jump);
+    if (target) target.scrollIntoView({ behavior: "smooth", block: "start" });
+  }));
 
   const payload = (extra) => ({
     display_name: c.display_name, full_name: c.full_name, username: me.user.username || "", phone: c.phone, line_id: c.line_id,
@@ -773,19 +935,37 @@ async function pageDashboard() {
       <td>${fdate(r.clip_due_at)}</td>
     </tr>`;
 
+  // Work queue: each line says what to do and opens the page where it is done
+  const todo = [
+    { n: s.pendingRequests, label: "คำขอรออนุมัติ", hint: "ตรวจและอนุมัติคำขอสินค้า", go: "#/admin/requests", group: "action" },
+    { n: s.toShip || 0, label: "รอส่งสินค้า", hint: "คำขอที่อนุมัติแล้ว ยังไม่ได้ส่ง", go: "#/admin/requests", group: "progress" },
+    { n: s.awaitingReview, label: "คลิปรอตรวจ", hint: "ตรวจคลิปก่อนครีเอเตอร์โพสต์", go: "#/admin/review" },
+    { n: s.awaitingVerify, label: "ลิงก์โพสต์รอตรวจ", hint: "ยืนยันโพสต์จริงเพื่อสร้างยอดจ่าย", go: "#/admin/review" },
+    { n: s.pendingPayoutCount || 0, label: "รายการรอโอนเงิน", hint: `ยอดรวม ${money(s.pendingPayouts)}`, go: "#/finance" },
+    { n: s.pendingCreators, label: "ครีเอเตอร์ใหม่รอตรวจ", hint: "ตรวจโปรไฟล์และเอกสาร", go: "#/admin/creators" },
+  ];
+  const todoTotal = todo.reduce((m, t) => m + Number(t.n || 0), 0);
+
   setContent("แดชบอร์ด", `
-    <div class="page-head"><div><h1>แดชบอร์ด</h1><p>ภาพรวมงานและเงินของทุกแบรนด์</p></div>
+    <div class="page-head"><div><h1>แดชบอร์ด</h1><p>${new Date().toLocaleDateString("th-TH", { weekday: "long", day: "numeric", month: "long", year: "numeric" })}</p></div>
       <a class="btn ghost" href="#/admin/requests">ดูคำขอทั้งหมด</a></div>
-    <div class="grid cols-4" style="margin-bottom:14px">
-      <div class="stat warn clickable" data-goto="#/admin/requests"><div class="label">รออนุมัติคำขอ</div><div class="value">${s.pendingRequests}</div></div>
-      <div class="stat clickable" data-goto="#/admin/review"><div class="label">รอตรวจคลิป</div><div class="value">${s.awaitingReview}</div></div>
-      <div class="stat clickable" data-goto="#/admin/review"><div class="label">รอตรวจลิงก์โพสต์</div><div class="value">${s.awaitingVerify}</div></div>
-      <div class="stat danger clickable" data-goto="#/admin/requests"><div class="label">เลยกำหนดส่งคลิป</div><div class="value">${s.overdue}</div></div>
+
+    <div class="card" style="margin-bottom:16px">
+      <div class="card-head"><h3>สิ่งที่ต้องจัดการ</h3><span class="small muted">${todoTotal ? `${todoTotal} รายการ` : "ไม่มีงานค้าง"}</span></div>
+      <div class="todo-grid">
+        ${todo.map((t, i) => `<button class="todo ${t.n ? "has" : ""}" data-todo="${i}">
+          <span class="todo-n">${t.n}</span>
+          <span class="todo-txt"><b>${t.label}</b><em>${t.hint}</em></span>
+        </button>`).join("")}
+      </div>
+      ${s.overdue ? `<div class="notice err" style="margin-top:12px"><span class="strong">งานเลยกำหนดส่งคลิป ${s.overdue} งาน</span> <span class="small muted">ดูรายการด้านล่าง แล้วติดต่อครีเอเตอร์</span></div>` : ""}
     </div>
-    <div class="grid cols-3" style="margin-bottom:14px">
-      <div class="stat danger clickable" data-goto="#/finance"><div class="label">ยอดค้างจ่าย</div><div class="value">${money(s.pendingPayouts)}</div><div class="sub">รออนุมัติ/รอโอน</div></div>
-      <div class="stat good clickable" data-goto="#/finance"><div class="label">จ่ายเดือนนี้</div><div class="value">${money(s.paidThisMonth)}</div></div>
-      <div class="stat clickable" data-goto="#/admin/creators"><div class="label">ครีเอเตอร์ / แคมเปญที่เปิด</div><div class="value">${s.totalCreators} / ${s.activeCampaigns}</div><div class="sub">${s.pendingCreators ? `รอตรวจสอบ ${s.pendingCreators} คน` : "พร้อมใช้งาน"}</div></div>
+
+    <div class="grid cols-4" style="margin-bottom:16px">
+      <div class="stat clickable" data-goto="#/finance"><div class="label">ยอดค้างจ่าย</div><div class="value">${money(s.pendingPayouts)}</div><div class="sub">รออนุมัติและรอโอน</div></div>
+      <div class="stat good clickable" data-goto="#/finance"><div class="label">จ่ายเดือนนี้</div><div class="value">${money(s.paidThisMonth)}</div><div class="sub">โอนแล้วตั้งแต่ต้นเดือน</div></div>
+      <div class="stat clickable" data-goto="#/admin/creators"><div class="label">ครีเอเตอร์</div><div class="value">${s.totalCreators}</div><div class="sub">${s.pendingCreators ? `รอตรวจ ${s.pendingCreators} คน` : "ทุกคนผ่านการตรวจ"}</div></div>
+      <div class="stat clickable" data-goto="#/admin/brands"><div class="label">แคมเปญที่เปิด</div><div class="value">${s.activeCampaigns}</div><div class="sub">รับคำขออยู่</div></div>
     </div>
     <div class="grid side">
       <div class="card">
@@ -807,57 +987,83 @@ async function pageDashboard() {
         <div class="card">
           <div class="card-head"><h3>งานเลยกำหนด (${d.overdue.length})</h3></div>
           ${d.overdue.map((r) => `<div class="doc-item" style="margin-bottom:6px">
-            <div style="flex:1"><div class="strong small">${e(r.code)} · ${e(r.creator_name)}</div>
+            <div style="flex:1;min-width:0"><div class="strong small">${e(r.code)} · ${e(r.creator_name)}</div>
             <div class="small muted">${e(r.brand_name)} · กำหนด ${fdate(r.clip_due_at)}</div></div>
-            <button class="btn sm soft" data-action="open-request" data-id="${r.id}">เปิด</button>
+            <button class="btn sm ghost" data-action="open-request" data-id="${r.id}">เปิด</button>
           </div>`).join("") || `<div class="small muted">ไม่มีงานเลยกำหนด</div>`}
         </div>
       </div>
     </div>`);
   $$("[data-goto]").forEach((el) => el.addEventListener("click", () => (location.hash = el.dataset.goto)));
+  $$("[data-todo]").forEach((el) => el.addEventListener("click", () => {
+    const t = todo[Number(el.dataset.todo)];
+    if (t.group) state.adminReqFilter = t.group;
+    location.hash = t.go;
+  }));
 }
 
 async function pageRequestsAdmin() {
   setContent("คำขอสินค้า", `<div class="empty">กำลังโหลด…</div>`);
   const list = await api("/api/requests");
   const isAdmin = state.me.user.role === "admin";
-  let filter = "all", search = "";
+  let search = "", statusPick = "";
 
-  const tabs = [
-    ["all", "ทั้งหมด"], ["pending", "รออนุมัติ"], ["approved", "อนุมัติแล้ว"],
-    ["shipped", "จัดส่งแล้ว"], ["received", "รับสินค้าแล้ว"],
-    ["clip_submitted", "ส่งคลิปแล้ว"], ["revision", "ต้องแก้ไข"],
-    ["posted", "รอตรวจลิงก์"], ["verified", "ตรวจผ่าน"], ["paid", "จ่ายแล้ว"], ["cancelled", "ยกเลิก"],
-  ];
+  // Five work groups instead of one tab per status; the dropdown narrows to a single status
+  const GROUPS = {
+    action: ["pending", "clip_submitted", "posted"],
+    progress: ["approved", "shipped", "received", "clip_submitted", "revision"],
+    finished: ["verified", "paid"],
+    closed: ["rejected", "cancelled"],
+  };
+  const tabs = [["action", "ต้องจัดการ"], ["progress", "กำลังทำ"], ["finished", "เสร็จแล้ว"], ["closed", "ปิดแล้ว"], ["all", "ทั้งหมด"]];
+  // A sent clip only needs the admin while it is still waiting for review; after approval the creator must post
+  const clipWaiting = (r) => (r.clips || []).some((c) => c.status === "submitted");
+  const inGroup = (r, g) => {
+    if (g === "all") return true;
+    if (r.status === "clip_submitted") return g === (clipWaiting(r) ? "action" : "progress");
+    return (GROUPS[g] || []).includes(r.status);
+  };
+  const count = (g) => list.filter((r) => inGroup(r, g)).length;
+  let filter = state.adminReqFilter || (count("action") ? "action" : "all");
+  state.adminReqFilter = null;
 
   const draw = () => {
-    const rows = list
-      .filter((r) => filter === "all" || r.status === filter)
-      .filter((r) => !search || `${r.code} ${r.creator_name} ${r.brand_name} ${r.product_name} ${r.sample_platform || ""} ${r.platform_order_ref || ""}`.toLowerCase().includes(search))
-      .map((r) => `<tr class="clickable" data-action="open-request" data-id="${r.id}">
-        <td class="mono">${e(r.code)}</td>
-        <td><div class="strong">${e(r.creator_name)}</div><div class="sub">${e(r.channel_name || r.platform_order_ref || "")} ${r.sample_platform ? `· <span class="tag">${e(r.sample_platform)}</span>` : r.channel_platform ? "· " + e(r.channel_platform) : ""}</div></td>
+    const shown = list
+      .filter((r) => inGroup(r, filter))
+      .filter((r) => !statusPick || r.status === statusPick)
+      .filter((r) => !search || `${r.code} ${r.creator_name} ${r.brand_name} ${r.product_name} ${r.sample_platform || ""} ${r.platform_order_ref || ""}`.toLowerCase().includes(search));
+    const rows = shown.map((r) => `<tr class="clickable" data-action="open-request" data-id="${r.id}">
+        <td class="mono nowrap">${e(r.code)}</td>
+        <td><div class="strong">${e(r.creator_name)}</div><div class="sub">${e(r.channel_name || r.platform_order_ref || "")}${r.sample_platform ? ` · ${e(r.sample_platform)}` : r.channel_platform ? " · " + e(r.channel_platform) : ""}</div></td>
         <td><div>${e(r.brand_name)}</div><div class="sub">${e(r.product_name)}</div></td>
-        <td>${badge(r.status)}${r.overdue ? ' <span class="badge red">เลยกำหนด</span>' : ""}</td>
-        <td>${fdate(r.clip_due_at)}</td>
-        <td class="right">${r.payout ? money(r.payout.amount) : money(r.estimated_payout)}</td>
+        <td class="nowrap">${badge(r.status)}${r.overdue ? '<div class="sub next-late">เลยกำหนด</div>' : ""}</td>
+        <td class="nowrap">${fdate(r.clip_due_at)}</td>
+        <td class="right nowrap">${money(r.payout ? r.payout.amount : r.estimated_payout)}</td>
       </tr>`).join("");
     $("#req-rows").innerHTML = rows || `<tr><td colspan="6"><div class="empty">ไม่พบรายการ</div></td></tr>`;
-    $$("#req-tabs .chip").forEach((c) => c.classList.toggle("active", c.dataset.filter === filter));
+    $("#req-count").textContent = `${shown.length} รายการ`;
+    $$("#req-tabs .seg-btn").forEach((c) => c.classList.toggle("active", c.dataset.filter === filter));
+    // Status dropdown lists only statuses inside the current group
+    const opts = Object.keys(STATUS).filter((st) => st !== "submitted" && (filter === "all" || (GROUPS[filter] || []).includes(st)));
+    $("#req-status").innerHTML = `<option value="">ทุกสถานะ</option>` +
+      opts.map((st) => `<option value="${st}" ${st === statusPick ? "selected" : ""}>${e(STATUS[st][0])}</option>`).join("");
   };
 
   setContent("คำขอสินค้า", `
     <div class="page-head">
-      <div><h1>คำขอสินค้า</h1><p>ตรวจสอบ อนุมัติ และติดตามสถานะทุกคำขอ</p></div>
+      <div><h1>คำขอสินค้า</h1><p>อนุมัติคำขอ ติดตามงาน และดูสถานะทุกคำขอ</p></div>
       ${isAdmin ? `<button class="btn" id="btn-admin-create-req">${icon("plus")} สร้างคำขอแทนครีเอเตอร์</button>` : ""}
     </div>
-    <div class="chips" id="req-tabs" style="margin-bottom:12px">
-      ${tabs.map(([v, l]) => `<button class="chip" data-filter="${v}">${l}</button>`).join("")}
+    <div class="seg" id="req-tabs" style="margin-bottom:14px">
+      ${tabs.map(([v, l]) => `<button class="seg-btn" data-filter="${v}">${l}<span class="seg-count">${count(v)}</span></button>`).join("")}
     </div>
     <div class="card">
       <div class="toolbar">
-        <div class="search"><span>${icon("search")}</span><input id="req-search" placeholder="ค้นหาเลขที่ / ครีเอเตอร์ / แบรนด์"></div>
-        <span class="small muted">ทั้งหมด ${list.length} รายการ</span>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;flex:1">
+          <div class="search"><span>${icon("search")}</span><input id="req-search" placeholder="ค้นหาเลขที่ ครีเอเตอร์ หรือแบรนด์"></div>
+          <select id="req-status" style="width:auto;min-width:150px"></select>
+        </div>
+        <span class="small muted" id="req-count"></span>
       </div>
       <div class="table-wrap"><table class="data">
         <thead><tr><th>เลขที่</th><th>ครีเอเตอร์</th><th>แบรนด์ / สินค้า</th><th>สถานะ</th><th>กำหนดส่งคลิป</th><th class="right">ค่าตอบแทน</th></tr></thead>
@@ -866,7 +1072,8 @@ async function pageRequestsAdmin() {
     </div>`);
 
   $("#req-search").addEventListener("input", (ev) => { search = ev.target.value.toLowerCase(); draw(); });
-  $$("#req-tabs .chip").forEach((c) => c.addEventListener("click", () => { filter = c.dataset.filter; draw(); }));
+  $("#req-status").addEventListener("change", (ev) => { statusPick = ev.target.value; draw(); });
+  $$("#req-tabs .seg-btn").forEach((c) => c.addEventListener("click", () => { filter = c.dataset.filter; statusPick = ""; draw(); }));
   if (isAdmin) {
     $("#btn-admin-create-req").addEventListener("click", openAdminCreateRequestModal);
   }
@@ -926,7 +1133,7 @@ async function pageReview() {
   };
 
   setContent("ตรวจงาน", `
-    <div class="page-head"><div><h1>ตรวจงาน</h1><p>คิวตรวจคลิปและลิงก์โพสต์ พร้อม SLA 2 วันทำการ (48 ชม.)</p></div></div>
+    <div class="page-head"><div><h1>ตรวจงาน</h1><p>ตรวจคลิปและลิงก์โพสต์ภายใน 48 ชั่วโมงหลังครีเอเตอร์ส่ง</p></div></div>
     <div class="grid side">
       <div class="card">
         <div class="card-head"><h3>คลิปรอตรวจ (${clipList.length})</h3></div>
@@ -934,11 +1141,11 @@ async function pageReview() {
           const clip = r.clips.find((c) => c.status === "submitted");
           const hrs = waitHours(clip.created_at);
           const slaWarn = hrs >= 48;
-          return `<div class="doc-item" style="margin-bottom:8px;align-items:flex-start;${slaWarn ? "border-color:#fca5a5;background:#fef2f2" : ""}">
+          return `<div class="rv-row${slaWarn ? " late" : ""}">
             <div style="flex:1">
-              <div class="strong">${e(r.code)} · ${e(r.creator_name)} ${slaWarn ? `<span class="badge red">เกิน SLA (${hrs} ชม.)</span>` : `<span class="tag">รอ ${hrs} ชม.</span>`}</div>
+              <div class="strong">${e(r.code)} · ${e(r.creator_name)} <span class="rv-wait">${slaWarn ? `เกินกำหนดตรวจ · รอ ${hrs} ชม.` : `รอ ${hrs} ชม.`}</span></div>
               <div class="small muted">${e(r.brand_name)} · ${e(r.product_name)} · เวอร์ชัน ${clip.version}</div>
-              <div class="small muted">${e(clip.caption || "ไม่มีแคปชัน")}</div>
+              ${clip.caption ? `<div class="small muted">${e(clip.caption)}</div>` : ""}
               ${clip.video_url ? `<a class="small" href="${e(clip.video_url)}" target="_blank">เปิดลิงก์คลิป</a>` : clip.video_file_name ? `<a class="small" href="/api/files/${clip.video_file_id}" target="_blank">ไฟล์: ${e(clip.video_file_name)}</a>` : ""}
             </div>
             ${isAdmin ? `<button class="btn sm" data-action="review-clip" data-clip="${clip.id}" data-req="${r.id}">ตรวจคลิป</button>` : ""}
@@ -951,9 +1158,9 @@ async function pageReview() {
           const clip = r.clips.find((c) => c.posted_url) || {};
           const hrs = waitHours(clip.posted_at || r.updated_at);
           const slaWarn = hrs >= 48;
-          return `<div class="doc-item" style="margin-bottom:8px;align-items:flex-start;${slaWarn ? "border-color:#fca5a5;background:#fef2f2" : ""}">
+          return `<div class="rv-row${slaWarn ? " late" : ""}">
             <div style="flex:1">
-              <div class="strong">${e(r.code)} · ${e(r.creator_name)} ${slaWarn ? `<span class="badge red">เกิน SLA (${hrs} ชม.)</span>` : `<span class="tag">รอ ${hrs} ชม.</span>`}</div>
+              <div class="strong">${e(r.code)} · ${e(r.creator_name)} <span class="rv-wait">${slaWarn ? `เกินกำหนดตรวจ · รอ ${hrs} ชม.` : `รอ ${hrs} ชม.`}</span></div>
               <div class="small muted">${e(r.brand_name)} · โพสต์เมื่อ ${fdate(clip.posted_at)} ${r.sales_amount ? `· ยอดขายแจ้ง ${money(r.sales_amount)}` : ""}</div>
               <div class="small">
                 ${clip.posted_url ? `<a href="${e(clip.posted_url)}" target="_blank">เปิดลิงก์โพสต์จริง</a>` : ""}
@@ -982,28 +1189,36 @@ async function pageFinance() {
   const s = dash.stats;
   const canPay = ["admin", "finance"].includes(state.me.user.role);
   const overdueCount = list.filter((p) => p.overdue).length;
-  let filter = "all";
+  // Tabs by what finance needs to do, with counts
+  const FIN_TABS = [
+    ["todo", "รอจ่าย", (p) => ["pending", "approved"].includes(p.status)],
+    ["overdue", "เลยกำหนด", (p) => p.overdue],
+    ["paid", "จ่ายแล้ว", (p) => p.status === "paid"],
+    ["cancelled", "ยกเลิก", (p) => p.status === "cancelled"],
+    ["all", "ทั้งหมด", () => true],
+  ];
+  const tabTest = (k) => (FIN_TABS.find((t) => t[0] === k) || FIN_TABS[4])[2];
+  let filter = list.some(tabTest("todo")) ? "todo" : "all";
 
   const draw = () => {
-    const filtered = list.filter((p) => filter === "all" || (filter === "overdue" ? p.overdue : p.status === filter));
+    const filtered = list.filter(tabTest(filter));
     $("#fin-rows").innerHTML = filtered.map((p) => `<tr>
       <td class="mono">${e(p.code)}</td>
-      <td><div class="strong">${e(p.creator_name)}</div><div class="sub">${e(p.bank_name || "ยังไม่ระบุธนาคาร")} ${e(p.bank_account_no || "")}</div></td>
-      <td><div>${e(p.request_code || "รายการพิเศษ")}</div><div class="sub">${e(p.brand_name || p.note || "")}</div></td>
-      <td>${e(PAYOUT_TYPE_LABEL[p.type] || p.type)}</td>
-      <td class="right strong">${money(p.amount)}</td>
-      <td>${fdate(p.due_date)}${p.overdue ? ' <span class="badge red">เลยกำหนด</span>' : ""}</td>
-      <td>${p.status === "paid" ? '<span class="badge green">จ่ายแล้ว</span>' : p.status === "approved" ? '<span class="badge blue">อนุมัติแล้ว</span>' : p.status === "cancelled" ? '<span class="badge red">ยกเลิก</span>' : '<span class="badge amber">รออนุมัติ/รอจ่าย</span>'}</td>
-      <td class="right">
-        ${canPay && ["pending", "approved"].includes(p.status) ? `
+      <td><div class="strong">${e(p.creator_name)}</div><div class="sub">${p.bank_name ? `${e(p.bank_name)} ${e(p.bank_account_no || "")}` : '<span class="next-late">ยังไม่มีบัญชีธนาคาร</span>'}</div></td>
+      <td style="min-width:150px"><div>${e(p.brand_name || p.note || "รายการพิเศษ")}</div><div class="sub">${p.request_code ? `<span class="mono">${e(p.request_code)}</span> · ` : ""}${e(PAYOUT_TYPE_LABEL[p.type] || p.type)}</div></td>
+      <td class="right strong nowrap">${money(p.amount)}</td>
+      <td style="min-width:130px">${p.status === "paid" ? '<span class="badge green">จ่ายแล้ว</span>' : p.status === "approved" ? '<span class="badge blue">อนุมัติแล้ว รอโอน</span>' : p.status === "cancelled" ? '<span class="badge red">ยกเลิก</span>' : '<span class="badge amber">รออนุมัติ</span>'}
+        <div class="sub${p.overdue ? " next-late" : ""}">${p.status === "paid" ? `โอน ${fdate(p.paid_at)}` : p.status !== "cancelled" && p.due_date ? `กำหนด ${fdate(p.due_date)}${p.overdue ? " · เลยกำหนด" : ""}` : ""}</div></td>
+      <td class="right nowrap">
+        ${canPay && ["pending", "approved"].includes(p.status) ? `<div class="act-stack">
           ${p.status === "pending" ? `<button class="btn soft sm" data-action="approve-pay" data-id="${p.id}">อนุมัติ</button>` : ""}
           <button class="btn sm" data-action="pay" data-id="${p.id}">บันทึกจ่าย</button>
-          <button class="btn ghost sm" data-action="cancel-pay" data-id="${p.id}">ยกเลิก</button>
-        ` : p.slip_url ? `<a class="small" href="${p.slip_url}" target="_blank">ดูสลิป</a>` : p.ref_no ? `<span class="small mono">${e(p.ref_no)}</span>` : "—"}
+          <button class="link-btn" data-action="cancel-pay" data-id="${p.id}">ยกเลิกรายการ</button>
+        </div>` : p.slip_url ? `<a class="small" href="${p.slip_url}" target="_blank">ดูสลิป</a>` : p.ref_no ? `<span class="small mono">${e(p.ref_no)}</span>` : "—"}
       </td>
-    </tr>`).join("") || `<tr><td colspan="8"><div class="empty">ไม่พบรายการจ่ายเงิน</div></td></tr>`;
+    </tr>`).join("") || `<tr><td colspan="6"><div class="empty">ไม่พบรายการจ่ายเงิน</div></td></tr>`;
 
-    $$("#fin-tabs .chip").forEach((c) => c.classList.toggle("active", c.dataset.filter === filter));
+    $$("#fin-tabs .seg-btn").forEach((c) => c.classList.toggle("active", c.dataset.filter === filter));
     $$("[data-action=pay]").forEach((btn) => btn.addEventListener("click", () => {
       const p = list.find((x) => String(x.id) === btn.dataset.id);
       openPayModal(p);
@@ -1034,25 +1249,20 @@ async function pageFinance() {
         ${canPay ? `<button class="btn" id="btn-add-payout">${icon("plus")} เพิ่มโบนัส / ปรับยอด</button>` : ""}
       </div>
     </div>
-    <div class="grid cols-3" style="margin-bottom:14px">
-      <div class="stat danger"><div class="label">ยอดค้างจ่าย</div><div class="value">${money(s.pendingPayouts)}</div></div>
-      <div class="stat good"><div class="label">จ่ายแล้วเดือนนี้</div><div class="value">${money(s.paidThisMonth)}</div></div>
-      <div class="stat ${overdueCount ? "warn" : ""}"><div class="label">รายการทั้งหมด / เลยกำหนดจ่าย</div><div class="value">${list.length} / ${overdueCount}</div></div>
+    <div class="grid cols-3" style="margin-bottom:16px">
+      <div class="stat"><div class="label">ยอดค้างจ่าย</div><div class="value">${money(s.pendingPayouts)}</div><div class="sub">${s.pendingPayoutCount || 0} รายการ</div></div>
+      <div class="stat good"><div class="label">จ่ายแล้วเดือนนี้</div><div class="value">${money(s.paidThisMonth)}</div><div class="sub">ตั้งแต่ต้นเดือน</div></div>
+      <div class="stat ${overdueCount ? "danger" : ""}"><div class="label">เลยกำหนดจ่าย</div><div class="value">${overdueCount}</div><div class="sub">${overdueCount ? "ควรโอนโดยเร็ว" : "ไม่มีรายการค้าง"}</div></div>
     </div>
-    <div class="chips" id="fin-tabs" style="margin-bottom:12px">
-      <button class="chip active" data-filter="all">ทั้งหมด</button>
-      <button class="chip" data-filter="pending">รออนุมัติ</button>
-      <button class="chip" data-filter="approved">อนุมัติแล้ว (รอโอน)</button>
-      <button class="chip" data-filter="paid">จ่ายแล้ว</button>
-      <button class="chip" data-filter="overdue">เลยกำหนดจ่าย</button>
-      <button class="chip" data-filter="cancelled">ยกเลิก</button>
+    <div class="seg" id="fin-tabs" style="margin-bottom:14px">
+      ${FIN_TABS.map(([k, l, t]) => `<button class="seg-btn" data-filter="${k}">${l}<span class="seg-count">${list.filter(t).length}</span></button>`).join("")}
     </div>
     <div class="card"><div class="table-wrap"><table class="data">
-      <thead><tr><th>เลขที่</th><th>ครีเอเตอร์ / บัญชี</th><th>งาน / รายละเอียด</th><th>ประเภท</th><th class="right">ยอด</th><th>กำหนดจ่าย</th><th>สถานะ</th><th class="right">จัดการ</th></tr></thead>
+      <thead><tr><th>เลขที่</th><th>ครีเอเตอร์ / บัญชี</th><th>งาน</th><th class="right">ยอด</th><th>สถานะ</th><th class="right">จัดการ</th></tr></thead>
       <tbody id="fin-rows"></tbody>
     </table></div></div>`);
 
-  $$("#fin-tabs .chip").forEach((c) => c.addEventListener("click", () => { filter = c.dataset.filter; draw(); }));
+  $$("#fin-tabs .seg-btn").forEach((c) => c.addEventListener("click", () => { filter = c.dataset.filter; draw(); }));
   $("#btn-export-payouts").addEventListener("click", () => {
     const rows = [
       ["เลขที่จ่าย", "ครีเอเตอร์", "ธนาคาร", "เลขบัญชี", "ชื่อบัญชี", "รหัสงาน", "แบรนด์", "ประเภท", "จำนวนเงิน", "กำหนดจ่าย", "วันที่จ่ายจริง", "สถานะ", "เลขอ้างอิง"],
@@ -1296,16 +1506,48 @@ async function pageReports() {
 async function pageActivity() {
   setContent("ประวัติการใช้งาน", `<div class="empty">กำลังโหลด…</div>`);
   const list = await api("/api/activity");
+  // Plain Thai names for the system's action codes
+  const ACTION_LABEL = {
+    add_channel: "เพิ่มช่องทาง", approve_payout: "อนุมัติการจ่ายเงิน", approve_request: "อนุมัติคำขอ",
+    backup_db: "สำรองฐานข้อมูล", cancel_payout: "ยกเลิกรายการจ่าย", cancel_request: "ยกเลิกคำขอ",
+    change_bank_account: "เปลี่ยนบัญชีธนาคาร", change_password: "เปลี่ยนรหัสผ่าน", clear_demo_data: "ล้างข้อมูลตัวอย่าง",
+    create_brand: "เพิ่มแบรนด์", create_campaign: "เพิ่มแคมเปญ", create_payout: "สร้างรายการจ่าย",
+    create_platform: "เพิ่มแพลตฟอร์ม", create_product: "เพิ่มสินค้า", create_request: "ส่งคำขอสินค้า",
+    create_user: "เพิ่มผู้ใช้", creator_notes: "บันทึกโน้ตครีเอเตอร์", creator_status: "เปลี่ยนสถานะครีเอเตอร์",
+    extend_request: "ขยายกำหนดส่ง", pay_payout: "บันทึกการโอนเงิน", receive_request: "ยืนยันรับสินค้า",
+    reject_posted_link: "ตีกลับลิงก์โพสต์", reject_request: "ไม่อนุมัติคำขอ", review_clip: "ตรวจคลิป",
+    ship_request: "ส่งสินค้า", submit_clip: "ส่งคลิป", submit_posted: "ส่งลิงก์โพสต์",
+    update_brand: "แก้ไขแบรนด์", update_campaign: "แก้ไขแคมเปญ", update_platform: "แก้ไขแพลตฟอร์ม",
+    update_product: "แก้ไขสินค้า", update_profile: "แก้ไขโปรไฟล์", update_user: "แก้ไขผู้ใช้",
+    upload_doc: "อัปโหลดเอกสาร", verify_request: "ยืนยันโพสต์ผ่าน", login: "เข้าสู่ระบบ", logout: "ออกจากระบบ",
+  };
+  const ENTITY_LABEL = { request: "คำขอ", clip: "คลิป", payout: "รายการจ่าย", creator: "ครีเอเตอร์", user: "ผู้ใช้", brand: "แบรนด์", campaign: "แคมเปญ", product: "สินค้า", platform: "แพลตฟอร์ม" };
+  // Pull a readable summary out of the stored detail (often JSON) instead of showing it raw
+  const detailText = (a) => {
+    const raw = String(a.detail || "");
+    let obj = null;
+    try { obj = raw.trim().startsWith("{") ? JSON.parse(raw) : null; } catch { obj = null; }
+    if (!obj) return raw.slice(0, 120);
+    const bits = [];
+    if (obj.request) bits.push(obj.request);
+    if (obj.result) bits.push(obj.result === "approved" ? "ผ่าน" : obj.result === "revision" ? "ให้แก้ไข" : obj.result);
+    if (obj.version) bits.push(`เวอร์ชัน ${obj.version}`);
+    if (obj.tracking_no) bits.push(`เลขพัสดุ ${obj.tracking_no}`);
+    if (obj.reason) bits.push(`เหตุผล: ${obj.reason}`);
+    if (obj.feedback) bits.push(`ความเห็น: ${obj.feedback}`);
+    if (obj.clipDue) bits.push(`ส่งคลิปภายใน ${fdate(obj.clipDue)}`);
+    return bits.join(" · ");
+  };
   setContent("ประวัติการใช้งาน", `
-    <div class="page-head"><div><h1>ประวัติการใช้งาน (Audit Log)</h1><p>บันทึกการกระทำทั้งหมดเพื่อการตรวจสอบย้อนหลัง</p></div></div>
+    <div class="page-head"><div><h1>ประวัติการใช้งาน</h1><p>ทุกการกระทำในระบบ สำหรับตรวจสอบย้อนหลัง</p></div></div>
     <div class="card"><div class="table-wrap"><table class="data">
-      <tr><th>เวลา</th><th>ผู้ใช้</th><th>การกระทำ</th><th>ข้อมูล</th></tr>
-      ${list.map((a) => `<tr>
-        <td class="small">${fdatetime(a.created_at)}</td>
-        <td>${e(a.user_name || "ระบบ")}</td>
-        <td class="mono">${e(a.action)}</td>
-        <td class="small muted">${e((a.entity || "") + (a.entity_id ? " #" + a.entity_id : ""))} ${e((a.detail || "").slice(0, 120))}</td>
-      </tr>`).join("")}
+      <thead><tr><th>เวลา</th><th>ผู้ใช้</th><th>การกระทำ</th><th>รายละเอียด</th></tr></thead>
+      <tbody>${list.map((a) => `<tr>
+        <td class="small nowrap">${fdatetime(a.created_at)}</td>
+        <td class="nowrap">${e(a.user_name || "ระบบ")}</td>
+        <td class="nowrap">${e(ACTION_LABEL[a.action] || a.action)}</td>
+        <td class="small muted">${e(ENTITY_LABEL[a.entity] || a.entity || "")}${a.entity_id ? ` #${e(a.entity_id)}` : ""}${detailText(a) ? ` · ${e(detailText(a))}` : ""}</td>
+      </tr>`).join("") || `<tr><td colspan="4"><div class="empty">ยังไม่มีประวัติ</div></td></tr>`}</tbody>
     </table></div></div>`);
 }
 
@@ -1326,19 +1568,19 @@ async function pageSettings() {
     <div class="page-head">
       <div><h1>ตั้งค่าและจัดการผู้ใช้</h1><p>เปลี่ยน Username ID / รหัสผ่านผู้ดูแลระบบ จัดการบัญชีทีมงาน และเตรียมพร้อมเปิดใช้งานจริง</p></div>
       <div class="row">
-        <button class="btn soft" id="btn-edit-self">🔐 เปลี่ยน Username / รหัสผ่านของฉัน</button>
-        <button class="btn ghost" id="btn-backup-now">💾 สำรองฐานข้อมูล</button>
+        <button class="btn soft" id="btn-edit-self">เปลี่ยน Username / รหัสผ่านของฉัน</button>
+        <button class="btn ghost" id="btn-backup-now">สำรองฐานข้อมูล</button>
         <button class="btn" id="btn-add-user">${icon("plus")} เพิ่มผู้ใช้งาน</button>
       </div>
     </div>
-    <div class="card" style="margin-bottom:14px;${sbOk ? "border-color:#99f6e4;background:#f0fdfa" : "border-color:#fca5a5;background:#fef2f2"}">
+    <div class="card" style="margin-bottom:14px;${sbOk ? "border-color:#fed7aa;background:#fff7ed" : "border-color:#fca5a5;background:#fef2f2"}">
       <div class="row" style="justify-content:space-between;align-items:center">
         <div>
-          <div class="strong" style="color:${sbOk ? "#0f766e" : "#b91c1c"}">${sbOk
-            ? "🟢 เชื่อมต่อ Supabase Cloud Database ปกติ"
+          <div class="strong" style="color:${sbOk ? "#c2410c" : "#b91c1c"}">${sbOk
+            ? "เชื่อมต่อฐานข้อมูล Supabase ปกติ"
             : saveFailed
-              ? "🔴 บันทึกข้อมูลลง Supabase ไม่สำเร็จ — ข้อมูลที่แก้ล่าสุดอาจหายเมื่อเซิร์ฟเวอร์รีสตาร์ต"
-              : "🔴 ไม่สามารถเชื่อมต่อ Supabase Cloud ได้ (โปรเจกต์อาจถูก Pause หรือยังไม่พร้อม)"}</div>
+              ? "บันทึกข้อมูลลง Supabase ไม่สำเร็จ — ข้อมูลที่แก้ล่าสุดอาจหายเมื่อเซิร์ฟเวอร์รีสตาร์ต"
+              : "เชื่อมต่อ Supabase ไม่ได้ (โปรเจกต์อาจถูก Pause หรือยังไม่พร้อม)"}</div>
           <div class="small muted" style="margin-top:2px">
             ${sbOk
               ? `ซิงค์ล่าสุด: ${fdatetime(sb.lastSyncedAt)} · ${e(sb.url || "")}`
@@ -1368,7 +1610,7 @@ async function pageSettings() {
       </div>
       <div>
         <div class="card" style="margin-bottom:14px;border-color:#fde68a;background:#fffbeb">
-          <div class="card-head"><h3>🧹 เตรียมระบบเปิดใช้งานจริง</h3></div>
+          <div class="card-head"><h3>เตรียมระบบเปิดใช้งานจริง</h3></div>
           <div class="small muted" style="margin-bottom:10px">ลบเฉพาะข้อมูลตัวอย่าง Demo (ครีเอเตอร์ <code>@demo.local</code> และแบรนด์ตัวอย่าง <code>ABC Coffee</code>, <code>Glow Skin</code>, <code>Freshy Home</code>) โดยยังคงบัญชี Admin / ทีมงาน / ข้อมูลจริงที่คุณเพิ่มไว้ทั้งหมด</div>
           <button class="btn danger sm" id="btn-clear-demo">ล้างข้อมูลตัวอย่าง Demo</button>
         </div>
@@ -1403,7 +1645,7 @@ async function pageSettings() {
           <li>ครีเอเตอร์ตัวอย่าง: <code>beauty.pim</code>, <code>abc.eats</code>, <code>daily.mook</code>, <code>fit.jane</code></li>
           <li>แบรนด์ตัวอย่าง: <code>ABC Coffee</code>, <code>Glow Skin</code>, <code>Freshy Home</code> และคำขอ/รายการจ่ายของตัวอย่างทั้งหมด</li>
         </ul>
-        <p style="color:#0f766e"><b>รายการที่ยังคงเก็บไว้:</b> บัญชี Admin, Finance, Viewer, แพลตฟอร์มทั้ง 8 แพลตฟอร์ม และข้อมูลจริงที่คุณสร้างเองทั้งหมด</p>
+        <p style="color:#c2410c"><b>รายการที่ยังคงเก็บไว้:</b> บัญชี Admin, Finance, Viewer, แพลตฟอร์มทั้ง 8 แพลตฟอร์ม และข้อมูลจริงที่คุณสร้างเองทั้งหมด</p>
       </div>`,
       foot: `<button class="btn ghost" data-close>ยกเลิก</button><button class="btn danger" id="confirm-clear-demo">ยืนยันล้างข้อมูล Demo</button>`,
     });
@@ -1508,7 +1750,7 @@ function openNotifications() {
   api("/api/notifications").then(async (d) => {
     openModal({
       title: "การแจ้งเตือน",
-      body: d.items.length ? d.items.map((n) => `<div class="doc-item" style="margin-bottom:6px;${n.is_read ? "" : "background:#f0fdfa"}">
+      body: d.items.length ? d.items.map((n) => `<div class="doc-item" style="margin-bottom:6px;${n.is_read ? "" : "background:#fff7ed"}">
           <div style="flex:1"><div class="strong small">${e(n.title)}</div><div class="small muted">${e(n.message || "")}</div>
           <div class="small" style="font-size:10.5px;color:#94a3b8">${fdatetime(n.created_at)}</div></div>
           ${n.link ? `<a class="small" href="${e(n.link)}" data-close>เปิด</a>` : ""}
@@ -1574,7 +1816,7 @@ async function openRequestModal(id) {
             <div class="muted">รูปแบบการขอสินค้าตัวอย่าง</div>
             <div><b>${r.request_mode === "direct_ship" ? "แบรนด์จัดส่งตรงตามที่อยู่โปรไฟล์" : `กดขอตัวอย่างในแพลตฟอร์ม (${e(r.sample_platform || "TikTok Shop")})`}</b></div>
             ${r.platform_order_ref ? `<div class="muted" style="margin-top:7px">ชื่อแอคเคาท์ / เลขคำขอในแพลตฟอร์ม</div><div class="mono strong">${e(r.platform_order_ref)}</div>` : ""}
-            ${r.sample_proof_id ? `<div style="margin-top:7px"><a class="btn soft sm" href="/api/files/${r.sample_proof_id}" target="_blank">📎 ดูภาพแคปหน้าจอการกดขอตัวอย่าง</a></div>` : ""}
+            ${r.sample_proof_id ? `<div style="margin-top:7px"><a class="btn soft sm" href="/api/files/${r.sample_proof_id}" target="_blank">ดูภาพแคปหน้าจอการกดขอตัวอย่าง</a></div>` : ""}
             <div class="muted" style="margin-top:7px">ช่องทางที่โพสต์</div><div>${e(r.channel_name || "—")} ${r.channel_platform ? "· " + e(r.channel_platform) : ""}</div>
             <div class="muted" style="margin-top:7px">ติดต่อครีเอเตอร์</div><div>${e(r.creator_phone || "—")} ${r.creator_line ? "· LINE " + e(r.creator_line) : ""}</div>
             ${r.tracking_no ? `<div class="muted" style="margin-top:7px">พัสดุจัดส่ง</div><div>${e(r.carrier || "")} ${e(r.tracking_no)}</div>` : ""}
@@ -2111,6 +2353,14 @@ async function render() {
   }
 }
 
+/* Job cards are divs with role="button": let Enter/Space open them like a click */
+document.addEventListener("keydown", (ev) => {
+  if ((ev.key === "Enter" || ev.key === " ") && ev.target.matches && ev.target.matches('[role="button"][data-action]')) {
+    ev.preventDefault();
+    ev.target.click();
+  }
+});
+
 document.addEventListener("click", async (ev) => {
   const el = ev.target.closest("[data-action]");
   if (!el) return;
@@ -2129,7 +2379,8 @@ document.addEventListener("click", async (ev) => {
   }
 });
 
-window.addEventListener("hashchange", render);
+// Going to another page closes any open window, so it doesn't sit on top of the new page
+window.addEventListener("hashchange", () => { closeModal(); render(); });
 
 (async function boot() {
   try { state.me = await api("/api/me"); } catch { state.me = null; }

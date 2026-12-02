@@ -126,7 +126,15 @@ async function applyAdminReset(resetPassword) {
   bootstrapCheckedFor = getSupabaseStatus().lastSyncedAt || "local";
 }
 
+// Trial mode: no login screen, everyone is the first admin. Only on this computer, never on Vercel.
+const TRIAL_NO_LOGIN = process.env.TRIAL_NO_LOGIN === "1" && !process.env.VERCEL;
+
 function currentUser(req) {
+  if (TRIAL_NO_LOGIN) {
+    const as = String(process.env.TRIAL_AS || "").toLowerCase();
+    if (as) return db.prepare("SELECT * FROM users WHERE LOWER(username) = ?").get(as) || null;
+    return db.prepare("SELECT * FROM users WHERE role = 'admin' AND status = 'active' ORDER BY id LIMIT 1").get() || null;
+  }
   const sid = parseCookies(req).cms_sid;
   if (!sid) return null;
   const s = db.prepare("SELECT * FROM sessions WHERE sid = ?").get(sid);

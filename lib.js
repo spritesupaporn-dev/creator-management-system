@@ -117,6 +117,8 @@ export function serveStatic(res, pathname) {
   let rel = pathname === "/" ? "/index.html" : pathname;
   const filePath = path.join(PUBLIC_DIR, path.normalize(rel).replace(/^(\.\.[/\\])+/, ""));
   if (!filePath.startsWith(PUBLIC_DIR)) return sendJson(res, 403, { error: "forbidden" });
+  // Ask browsers to re-check app files each load, so a new version shows up without a hard refresh
+  res.setHeader("Cache-Control", "no-cache");
   if (!fs.existsSync(filePath) || !fs.statSync(filePath).isFile()) {
     return sendFile(res, path.join(PUBLIC_DIR, "index.html"));
   }
