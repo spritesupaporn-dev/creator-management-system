@@ -100,6 +100,7 @@ CREATE TABLE IF NOT EXISTS public.products (
   description TEXT,
   price DOUBLE PRECISION DEFAULT 0,
   stock INTEGER DEFAULT 0,
+  sample_url TEXT,
   image_url TEXT,
   is_active INTEGER NOT NULL DEFAULT 1,
   created_at TEXT NOT NULL
@@ -115,6 +116,10 @@ CREATE TABLE IF NOT EXISTS public.requests (
   brand_id BIGINT NOT NULL,
   clip_count INTEGER NOT NULL DEFAULT 1,
   status TEXT NOT NULL DEFAULT 'pending',
+  request_mode TEXT NOT NULL DEFAULT 'platform_sample',
+  sample_platform TEXT,
+  platform_order_ref TEXT,
+  sample_proof_id BIGINT,
   note TEXT,
   reject_reason TEXT,
   clip_due_at TEXT,
@@ -222,3 +227,4 @@ ALTER TABLE public.notifications ENABLE ROW LEVEL SECURITY;
 INSERT INTO storage.buckets (id, name, public)
 VALUES ('cms-uploads', 'cms-uploads', false)
 ON CONFLICT (id) DO NOTHING;
+

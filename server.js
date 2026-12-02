@@ -87,6 +87,7 @@ const routes = [
   { m: "GET", p: "/api/users", h: api.users },
   { m: "POST", p: "/api/users", h: api.createUser },
   { m: "PUT", p: "/api/users/:id", h: api.updateUser },
+  { m: "POST", p: "/api/admin/clear-demo", h: api.clearDemoData },
   { m: "GET", p: "/api/backups", h: api.backups },
   { m: "POST", p: "/api/backups", h: api.createBackup },
   { m: "GET", p: "/api/notifications", h: api.notifications },

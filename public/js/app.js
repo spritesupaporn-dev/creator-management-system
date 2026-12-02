@@ -188,25 +188,16 @@ function shellHTML(title, content) {
     <aside class="sidebar">
       <div class="logo"><span class="brand-dot">${icon("chart")}</span><span>CMS</span></div>
       <nav class="nav">${navHTML}</nav>
-      <div class="side-foot">Creator Management System<br>เวอร์ชัน 1.0 (Full Demo)</div>
+      <div class="side-foot">Creator Management System<br>เวอร์ชัน 1.0 (Production)</div>
     </aside>
     <div class="main">
       <header class="topbar">
         <div class="title">${title}</div>
         <div class="right">
-          <select id="demo-role-switcher" class="btn soft sm" style="padding:5px 8px;font-weight:600" title="สลับบัญชี Demo ทันที">
-            <option value="">⚡ สลับบัญชี Demo...</option>
-            <option value="admin@cms.local|admin1234">👑 แอดมิน (Admin)</option>
-            <option value="finance@cms.local|finance1234">💰 การเงิน (Finance)</option>
-            <option value="viewer@cms.local|viewer1234">📊 ผู้บริหาร (Viewer)</option>
-            <option value="creator@demo.local|demo1234">🎬 ครีเอเตอร์: beauty.pim</option>
-            <option value="non.eats@demo.local|demo1234">🍜 ครีเอเตอร์: abc.eats</option>
-            <option value="mook.daily@demo.local|demo1234">✨ ครีเอเตอร์: daily.mook</option>
-          </select>
           <button class="btn ghost icon bell" data-action="notifications" title="การแจ้งเตือน">${icon("bell")}${me.unread ? `<span class="dot">${me.unread}</span>` : ""}</button>
           <div class="who">
             <div class="avatar">${e((me.user.name || "U").slice(0, 1))}</div>
-            <div><div class="name">${e(me.user.name)}</div><div class="role">${ROLE_LABEL[role] || role}</div></div>
+            <div><div class="name">${e(me.user.name)}</div><div class="role">${ROLE_LABEL[role] || role}${me.user.username ? ` · @${e(me.user.username)}` : ""}</div></div>
           </div>
           <button class="btn ghost icon" data-action="logout" title="ออกจากระบบ">${icon("logout")}</button>
         </div>
@@ -219,23 +210,6 @@ function shellHTML(title, content) {
 function setContent(title, html) {
   state.current = title;
   app.innerHTML = shellHTML(title, html);
-  const sw = $("#demo-role-switcher");
-  if (sw) {
-    sw.addEventListener("change", async (ev) => {
-      const val = ev.target.value;
-      if (!val) return;
-      const [email, password] = val.split("|");
-      try {
-        await api("/api/auth/login", { method: "POST", body: { email, password } });
-        state.me = await api("/api/me");
-        showToast(`สลับเป็นบัญชี ${state.me.user.name} (${ROLE_LABEL[state.me.user.role]})`);
-        location.hash = state.me.user.role === "creator" ? "#/home" : "#/dashboard";
-        render();
-      } catch (err) {
-        showToast(err.message, "err");
-      }
-    });
-  }
 }
 
 /* ---------------- auth pages ---------------- */
@@ -279,15 +253,6 @@ function authHTML(kind) {
         ${isLogin ? `
         <div style="margin-top:16px;font-size:12.5px;color:var(--muted)">
           ยังไม่มีบัญชี? <a href="#/register">สมัครเป็นครีเอเตอร์</a>
-        </div>
-        <div class="divider"></div>
-        <div class="small muted" style="margin-bottom:8px">⚡ บัญชีทดลอง Demo (คลิกเพื่อเข้าสู่ระบบทันที)</div>
-        <div class="row" style="gap:6px">
-          <button class="btn soft sm" data-demo="admin@cms.local|admin1234">👑 แอดมิน</button>
-          <button class="btn soft sm" data-demo="finance@cms.local|finance1234">💰 การเงิน</button>
-          <button class="btn soft sm" data-demo="viewer@cms.local|viewer1234">📊 ผู้บริหาร</button>
-          <button class="btn soft sm" data-demo="creator@demo.local|demo1234">🎬 ครีเอเตอร์ (พิม)</button>
-          <button class="btn soft sm" data-demo="non.eats@demo.local|demo1234">🍜 ครีเอเตอร์ (นนท์)</button>
         </div>` : `
         <div style="margin-top:16px;font-size:12.5px;color:var(--muted)">มีบัญชีแล้ว? <a href="#/login">เข้าสู่ระบบ</a></div>`}
       </div>
@@ -297,15 +262,6 @@ function authHTML(kind) {
 
 function renderAuth(kind) {
   app.innerHTML = authHTML(kind);
-  $$("[data-demo]").forEach((btn) => {
-    btn.addEventListener("click", () => {
-      const [email, password] = btn.dataset.demo.split("|");
-      const form = $("#auth-form");
-      form.email.value = email;
-      form.password.value = password;
-      form.requestSubmit();
-    });
-  });
   $("#auth-form").addEventListener("submit", async (ev) => {
     ev.preventDefault();
     const btn = ev.target.querySelector("button[type=submit]");
@@ -1354,12 +1310,14 @@ async function pageActivity() {
 async function pageSettings() {
   setContent("ตั้งค่าและผู้ใช้", `<div class="empty">กำลังโหลด…</div>`);
   const [users, backups] = await Promise.all([api("/api/users"), api("/api/backups")]);
+  const myUser = users.find((u) => u.id === state.me.user.id) || state.me.user;
 
   setContent("ตั้งค่าและผู้ใช้", `
     <div class="page-head">
-      <div><h1>ตั้งค่าและจัดการผู้ใช้</h1><p>จัดการบัญชีผู้ใช้งานตามบทบาท (Admin / Finance / Viewer / Creator) และการสำรองฐานข้อมูล</p></div>
+      <div><h1>ตั้งค่าและจัดการผู้ใช้</h1><p>เปลี่ยน Username ID / รหัสผ่านผู้ดูแลระบบ จัดการบัญชีทีมงาน และเตรียมพร้อมเปิดใช้งานจริง</p></div>
       <div class="row">
-        <button class="btn ghost" id="btn-backup-now">💾 สำรองฐานข้อมูลทันที</button>
+        <button class="btn soft" id="btn-edit-self">🔐 เปลี่ยน Username / รหัสผ่านของฉัน</button>
+        <button class="btn ghost" id="btn-backup-now">💾 สำรองฐานข้อมูล</button>
         <button class="btn" id="btn-add-user">${icon("plus")} เพิ่มผู้ใช้งาน</button>
       </div>
     </div>
@@ -1369,34 +1327,65 @@ async function pageSettings() {
         <div class="table-wrap"><table class="data">
           <tr><th>ชื่อ</th><th>Username ID</th><th>อีเมล</th><th>บทบาท</th><th>สถานะ</th><th>เข้าใช้ล่าสุด</th><th class="right">จัดการ</th></tr>
           ${users.map((u) => `<tr>
-            <td class="strong">${e(u.name)}</td>
+            <td class="strong">${e(u.name)}${u.id === state.me.user.id ? ' <span class="badge blue" style="font-size:10px;padding:1px 6px">ฉัน</span>' : ""}</td>
             <td class="mono">${e(u.username || "—")}</td>
             <td>${e(u.email)}</td>
             <td><span class="tag">${e(ROLE_LABEL[u.role] || u.role)}</span></td>
             <td>${u.status === "active" ? '<span class="badge green">ใช้งาน</span>' : '<span class="badge red">ระงับ</span>'}</td>
             <td class="small muted">${fdatetime(u.last_login_at)}</td>
-            <td class="right"><button class="btn ghost sm" data-edit-user="${u.id}">แก้ไข</button></td>
+            <td class="right"><button class="btn ghost sm" data-edit-user="${u.id}">แก้ไข / เปลี่ยนรหัส</button></td>
           </tr>`).join("")}
         </table></div>
       </div>
-      <div class="card">
-        <div class="card-head"><h3>ไฟล์สำรองฐานข้อมูล (${backups.length})</h3></div>
-        <div class="small muted" style="margin-bottom:8px">เก็บไว้ในโฟลเดอร์ <code>app/backups/</code></div>
-        ${backups.map((b) => `<div class="doc-item" style="margin-bottom:6px">
-          <div style="flex:1">
-            <div class="mono small strong">${e(b.name)}</div>
-            <div class="small muted">${fdatetime(b.created_at)} · ${(b.size / 1024).toFixed(1)} KB</div>
-          </div>
-        </div>`).join("") || `<div class="small muted">ยังไม่มีไฟล์สำรอง กดปุ่ม "สำรองฐานข้อมูลทันที" ด้านบน</div>`}
+      <div>
+        <div class="card" style="margin-bottom:14px;border-color:#fde68a;background:#fffbeb">
+          <div class="card-head"><h3>🧹 เตรียมระบบเปิดใช้งานจริง</h3></div>
+          <div class="small muted" style="margin-bottom:10px">ลบเฉพาะข้อมูลตัวอย่าง Demo (ครีเอเตอร์ <code>@demo.local</code> และแบรนด์ตัวอย่าง <code>ABC Coffee</code>, <code>Glow Skin</code>, <code>Freshy Home</code>) โดยยังคงบัญชี Admin / ทีมงาน / ข้อมูลจริงที่คุณเพิ่มไว้ทั้งหมด</div>
+          <button class="btn danger sm" id="btn-clear-demo">ล้างข้อมูลตัวอย่าง Demo</button>
+        </div>
+        <div class="card">
+          <div class="card-head"><h3>ไฟล์สำรองฐานข้อมูล (${backups.length})</h3></div>
+          <div class="small muted" style="margin-bottom:8px">ข้อมูลหลักถูกซิงค์ลง Supabase Cloud อัตโนมัติทุกครั้งที่มีการแก้ไข</div>
+          ${backups.map((b) => `<div class="doc-item" style="margin-bottom:6px">
+            <div style="flex:1">
+              <div class="mono small strong">${e(b.name)}</div>
+              <div class="small muted">${fdatetime(b.created_at)} · ${(b.size / 1024).toFixed(1)} KB</div>
+            </div>
+          </div>`).join("") || `<div class="small muted">กดปุ่ม "สำรองฐานข้อมูล" ด้านบนเพื่อสร้างจุดสำรองชั่วคราว</div>`}
+        </div>
       </div>
     </div>`);
 
+  $("#btn-edit-self").addEventListener("click", () => openUserModal(myUser));
   $("#btn-backup-now").addEventListener("click", async () => {
     try {
       const b = await api("/api/backups", { method: "POST" });
       showToast(`สำรองข้อมูลสำเร็จ: ${b.name}`);
       render();
     } catch (err) { showToast(err.message, "err"); }
+  });
+  $("#btn-clear-demo").addEventListener("click", () => {
+    const modal = openModal({
+      title: "ยืนยันการล้างข้อมูลตัวอย่าง Demo",
+      sub: "การกระทำนี้จะลบข้อมูลทดสอบออกทั้งหมดเพื่อให้ระบบพร้อมรับครีเอเตอร์และแบรนด์จริง",
+      body: `<div class="small">
+        <p style="margin-bottom:8px"><b>รายการที่จะถูกลบ:</b></p>
+        <ul style="padding-left:18px;margin-bottom:10px">
+          <li>ครีเอเตอร์ตัวอย่าง: <code>beauty.pim</code>, <code>abc.eats</code>, <code>daily.mook</code>, <code>fit.jane</code></li>
+          <li>แบรนด์ตัวอย่าง: <code>ABC Coffee</code>, <code>Glow Skin</code>, <code>Freshy Home</code> และคำขอ/รายการจ่ายของตัวอย่างทั้งหมด</li>
+        </ul>
+        <p style="color:#0f766e"><b>รายการที่ยังคงเก็บไว้:</b> บัญชี Admin, Finance, Viewer, แพลตฟอร์มทั้ง 8 แพลตฟอร์ม และข้อมูลจริงที่คุณสร้างเองทั้งหมด</p>
+      </div>`,
+      foot: `<button class="btn ghost" data-close>ยกเลิก</button><button class="btn danger" id="confirm-clear-demo">ยืนยันล้างข้อมูล Demo</button>`,
+    });
+    $("#confirm-clear-demo", modal).addEventListener("click", async () => {
+      try {
+        await api("/api/admin/clear-demo", { method: "POST" });
+        showToast("ล้างข้อมูลตัวอย่าง Demo เรียบร้อยแล้ว ระบบพร้อมใช้งานจริง!");
+        closeModal();
+        render();
+      } catch (err) { showToast(err.message, "err"); }
+    });
   });
 
   $("#btn-add-user").addEventListener("click", () => openUserModal());
@@ -1407,13 +1396,17 @@ async function pageSettings() {
 }
 
 function openUserModal(user = null) {
+  const isSelf = user && user.id === state.me.user.id;
   const modal = openModal({
-    title: user ? `แก้ไขผู้ใช้งาน: ${user.name}` : "เพิ่มผู้ใช้งานใหม่",
+    title: isSelf ? "เปลี่ยน Username ID / รหัสผ่านของฉัน" : (user ? `แก้ไขผู้ใช้งาน: ${user.name}` : "เพิ่มผู้ใช้งานใหม่"),
+    sub: isSelf ? "เปลี่ยนชื่อเข้าสู่ระบบ (Username ID), อีเมล หรือรหัสผ่านใหม่ได้ทันที" : "",
     body: `<form id="uf">
       <div class="field"><label>ชื่อที่แสดง *</label><input name="name" required value="${e(user ? user.name : "")}"></div>
-      <div class="field"><label>Username ID (สำหรับเข้าสู่ระบบ) *</label><input name="username" required value="${e(user ? user.username || "" : "")}" placeholder="เช่น staff01"></div>
-      ${user ? "" : `<div class="field"><label>อีเมล *</label><input type="email" name="email" required placeholder="staff@cms.local"></div>`}
       <div class="form-grid">
+        <div class="field"><label>Username ID (สำหรับเข้าสู่ระบบ) *</label><input name="username" required value="${e(user ? user.username || "" : "")}" placeholder="เช่น staff01"></div>
+        <div class="field"><label>อีเมล *</label><input type="email" name="email" required value="${e(user ? user.email || "" : "")}" placeholder="staff@cms.local"></div>
+      </div>
+      ${isSelf ? "" : `<div class="form-grid">
         <div class="field"><label>บทบาท (Role)</label>
           <select name="role">
             ${["admin", "finance", "viewer", "creator"].map((r) => `<option value="${r}" ${user && user.role === r ? "selected" : ""}>${ROLE_LABEL[r]} (${r})</option>`).join("")}
@@ -1425,19 +1418,21 @@ function openUserModal(user = null) {
             <option value="suspended" ${user.status === "suspended" ? "selected" : ""}>ระงับ (suspended)</option>
           </select>
         </div>` : ""}
-      </div>
-      <div class="field"><label>${user ? "ตั้งรหัสผ่านใหม่ (เว้นว่างหากไม่เปลี่ยน)" : "รหัสผ่าน (อย่างน้อย 8 ตัวอักษร) *"}</label>
-        <input type="password" name="password" minlength="8" ${user ? "" : "required"} placeholder="••••••••">
+      </div>`}
+      <div class="field"><label>${user ? "ตั้งรหัสผ่านใหม่ (อย่างน้อย 8 ตัวอักษร — เว้นว่างหากไม่เปลี่ยน)" : "รหัสผ่าน (อย่างน้อย 8 ตัวอักษร) *"}</label>
+        <input type="password" name="password" minlength="8" ${user ? "" : "required"} autocomplete="new-password" placeholder="••••••••">
       </div>
     </form>`,
     foot: `<button class="btn ghost" data-close>ยกเลิก</button><button class="btn" id="us">บันทึก</button>`,
   });
   $("#us", modal).addEventListener("click", async () => {
     const body = Object.fromEntries(new FormData($("#uf", modal)));
+    if (user && !body.password) delete body.password;
     try {
       if (user) {
         await api("/api/users/" + user.id, { method: "PUT", body });
-        showToast("อัปเดตข้อมูลผู้ใช้แล้ว");
+        showToast(isSelf ? "เปลี่ยนข้อมูลบัญชี / รหัสผ่านของคุณเรียบร้อยแล้ว" : "อัปเดตข้อมูลผู้ใช้แล้ว");
+        if (isSelf) await refreshMe();
       } else {
         await api("/api/users", { method: "POST", body });
         showToast("เพิ่มผู้ใช้งานใหม่แล้ว");

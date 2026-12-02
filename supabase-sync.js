@@ -173,11 +173,19 @@ async function mirrorTablesToPostgres(payload) {
   const tasks = [];
   for (const t of TABLES) {
     const rows = payload[t];
-    if (!Array.isArray(rows) || rows.length === 0) continue;
+    if (!Array.isArray(rows)) continue;
     const pk = t === "sessions" ? "sid" : "id";
     tasks.push(
       (async () => {
         try {
+          if (rows.length === 0) {
+            await fetch(`${SUPABASE_URL}/rest/v1/${t}?${pk}=not.is.null`, {
+              method: "DELETE",
+              headers: headers({ Prefer: "return=minimal" }),
+              signal: AbortSignal.timeout(6000),
+            });
+            return;
+          }
           const r = await fetch(`${SUPABASE_URL}/rest/v1/${t}?on_conflict=${pk}`, {
             method: "POST",
             headers: headers({ Prefer: "resolution=merge-duplicates,return=minimal" }),
@@ -194,6 +202,14 @@ async function mirrorTablesToPostgres(payload) {
               method: "POST",
               headers: headers({ Prefer: "resolution=merge-duplicates,return=minimal" }),
               body: JSON.stringify(stripped),
+              signal: AbortSignal.timeout(6000),
+            });
+          }
+          const ids = rows.map((row) => pk === "sid" ? `"${String(row[pk]).replace(/"/g, "")}"` : row[pk]).join(",");
+          if (ids) {
+            await fetch(`${SUPABASE_URL}/rest/v1/${t}?${pk}=not.in.(${encodeURIComponent(ids)})`, {
+              method: "DELETE",
+              headers: headers({ Prefer: "return=minimal" }),
               signal: AbortSignal.timeout(6000),
             });
           }

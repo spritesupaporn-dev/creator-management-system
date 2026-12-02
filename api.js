@@ -1060,6 +1060,9 @@ export function buildApi(db) {
       if (id === ctx.user.id && b.status === "suspended") {
         throw httpError(400, "ไม่สามารถระงับบัญชีของตัวเองได้");
       }
+      if (id === ctx.user.id && b.role && b.role !== "admin") {
+        throw httpError(400, "ไม่สามารถลดสิทธิ์บัญชี Admin ของตัวเองได้");
+      }
       let username = null;
       if (b.username !== undefined && cleanText(b.username, 50)) {
         username = cleanText(b.username, 50).toLowerCase();
@@ -1069,19 +1072,104 @@ export function buildApi(db) {
         const dupU = db.prepare("SELECT id FROM users WHERE LOWER(username) = LOWER(?) AND id <> ?").get(username, id);
         if (dupU) throw httpError(409, "Username ID นี้ถูกใช้งานแล้ว");
       }
+      let email = null;
+      if (b.email !== undefined && cleanText(b.email, 120)) {
+        email = cleanText(b.email, 120).toLowerCase();
+        if (!isEmail(email)) throw httpError(400, "รูปแบบอีเมลไม่ถูกต้อง");
+        const dupE = db.prepare("SELECT id FROM users WHERE LOWER(email) = LOWER(?) AND id <> ?").get(email, id);
+        if (dupE) throw httpError(409, "อีเมลนี้ถูกใช้งานแล้ว");
+      }
+      if (b.password !== undefined && String(b.password).length > 0 && String(b.password).length < 8) {
+        throw httpError(400, "รหัสผ่านใหม่ต้องมีอย่างน้อย 8 ตัวอักษร");
+      }
       db.prepare(
-        "UPDATE users SET name = COALESCE(?, name), username = COALESCE(?, username), role = COALESCE(?, role), status = COALESCE(?, status) WHERE id = ?"
+        "UPDATE users SET name = COALESCE(?, name), username = COALESCE(?, username), email = COALESCE(?, email), role = COALESCE(?, role), status = COALESCE(?, status) WHERE id = ?"
       ).run(
         b.name === undefined ? null : cleanText(b.name, 120),
         username,
+        email,
         b.role === undefined ? null : b.role,
         b.status === undefined ? null : b.status,
         id
       );
+      if (email && target.role === "creator") {
+        db.prepare("UPDATE creators SET email = ? WHERE user_id = ?").run(email, id);
+      }
       if (b.password && String(b.password).length >= 8) {
         db.prepare("UPDATE users SET password_hash = ? WHERE id = ?").run(hashPassword(b.password), id);
       }
-      log(ctx.user.id, "update_user", "user", id, { role: b.role, status: b.status, resetPassword: !!b.password });
+      log(ctx.user.id, "update_user", "user", id, { username, email, role: b.role, status: b.status, resetPassword: !!b.password });
+      return { ok: true };
+    },
+
+    clearDemoData(ctx) {
+      assertRole(ctx.user, ["admin"]);
+      const demoEmails = ["creator@demo.local", "non.eats@demo.local", "mook.daily@demo.local", "jane.fit@demo.local"];
+      const demoBrands = ["ABC Coffee", "Glow Skin", "Freshy Home"];
+      db.exec("PRAGMA foreign_keys = OFF;");
+      db.exec("BEGIN IMMEDIATE;");
+      try {
+        const demoUsers = db.prepare(
+          `SELECT id FROM users WHERE email IN (${demoEmails.map(() => "?").join(",")})`
+        ).all(...demoEmails);
+        const demoUserIds = demoUsers.map((u) => u.id);
+
+        const demoCreatorIds = demoUserIds.length
+          ? db.prepare(`SELECT id FROM creators WHERE user_id IN (${demoUserIds.map(() => "?").join(",")})`).all(...demoUserIds).map((c) => c.id)
+          : [];
+        const demoBrandIds = db.prepare(
+          `SELECT id FROM brands WHERE name IN (${demoBrands.map(() => "?").join(",")})`
+        ).all(...demoBrands).map((b) => b.id);
+
+        if (demoCreatorIds.length || demoBrandIds.length) {
+          const conds = [];
+          const params = [];
+          if (demoCreatorIds.length) {
+            conds.push(`creator_id IN (${demoCreatorIds.map(() => "?").join(",")})`);
+            params.push(...demoCreatorIds);
+          }
+          if (demoBrandIds.length) {
+            conds.push(`brand_id IN (${demoBrandIds.map(() => "?").join(",")})`);
+            params.push(...demoBrandIds);
+          }
+          const reqIds = db.prepare(`SELECT id FROM requests WHERE ${conds.join(" OR ")}`).all(...params).map((r) => r.id);
+          if (reqIds.length) {
+            const ph = reqIds.map(() => "?").join(",");
+            db.prepare(`DELETE FROM clips WHERE request_id IN (${ph})`).run(...reqIds);
+            db.prepare(`DELETE FROM payouts WHERE request_id IN (${ph})`).run(...reqIds);
+            db.prepare(`DELETE FROM requests WHERE id IN (${ph})`).run(...reqIds);
+          }
+        }
+        if (demoCreatorIds.length) {
+          const ph = demoCreatorIds.map(() => "?").join(",");
+          db.prepare(`DELETE FROM payouts WHERE creator_id IN (${ph})`).run(...demoCreatorIds);
+          db.prepare(`DELETE FROM creator_channels WHERE creator_id IN (${ph})`).run(...demoCreatorIds);
+          db.prepare(`DELETE FROM creators WHERE id IN (${ph})`).run(...demoCreatorIds);
+        }
+        if (demoUserIds.length) {
+          const ph = demoUserIds.map(() => "?").join(",");
+          db.prepare(`DELETE FROM sessions WHERE user_id IN (${ph})`).run(...demoUserIds);
+          db.prepare(`DELETE FROM notifications WHERE user_id IN (${ph})`).run(...demoUserIds);
+          db.prepare(`DELETE FROM users WHERE id IN (${ph})`).run(...demoUserIds);
+        }
+        if (demoBrandIds.length) {
+          const ph = demoBrandIds.map(() => "?").join(",");
+          const campIds = db.prepare(`SELECT id FROM campaigns WHERE brand_id IN (${ph})`).all(...demoBrandIds).map((c) => c.id);
+          if (campIds.length) {
+            const cph = campIds.map(() => "?").join(",");
+            db.prepare(`DELETE FROM products WHERE campaign_id IN (${cph})`).run(...campIds);
+            db.prepare(`DELETE FROM campaigns WHERE id IN (${cph})`).run(...campIds);
+          }
+          db.prepare(`DELETE FROM brands WHERE id IN (${ph})`).run(...demoBrandIds);
+        }
+        db.exec("COMMIT;");
+      } catch (err) {
+        try { db.exec("ROLLBACK;"); } catch {}
+        throw err;
+      } finally {
+        db.exec("PRAGMA foreign_keys = ON;");
+      }
+      log(ctx.user.id, "clear_demo_data", "system", null, "ล้างข้อมูลตัวอย่าง Demo เรียบร้อย");
       return { ok: true };
     },
 
