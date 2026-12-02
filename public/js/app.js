@@ -1318,7 +1318,9 @@ async function pageSettings() {
   ]);
   const myUser = users.find((u) => u.id === state.me.user.id) || state.me.user;
   const sb = (health && health.supabase) || {};
-  const sbOk = sb.enabled && sb.healthy === true;
+  const save = sb.save || {};
+  const saveFailed = save.ok === false;
+  const sbOk = sb.enabled && sb.healthy === true && !saveFailed;
 
   setContent("ตั้งค่าและผู้ใช้", `
     <div class="page-head">
@@ -1332,11 +1334,17 @@ async function pageSettings() {
     <div class="card" style="margin-bottom:14px;${sbOk ? "border-color:#99f6e4;background:#f0fdfa" : "border-color:#fca5a5;background:#fef2f2"}">
       <div class="row" style="justify-content:space-between;align-items:center">
         <div>
-          <div class="strong" style="color:${sbOk ? "#0f766e" : "#b91c1c"}">${sbOk ? "🟢 เชื่อมต่อ Supabase Cloud Database ปกติ" : "🔴 ไม่สามารถเชื่อมต่อ Supabase Cloud ได้ (โปรเจกต์อาจถูก Pause หรือยังไม่พร้อม)"}</div>
+          <div class="strong" style="color:${sbOk ? "#0f766e" : "#b91c1c"}">${sbOk
+            ? "🟢 เชื่อมต่อ Supabase Cloud Database ปกติ"
+            : saveFailed
+              ? "🔴 บันทึกข้อมูลลง Supabase ไม่สำเร็จ — ข้อมูลที่แก้ล่าสุดอาจหายเมื่อเซิร์ฟเวอร์รีสตาร์ต"
+              : "🔴 ไม่สามารถเชื่อมต่อ Supabase Cloud ได้ (โปรเจกต์อาจถูก Pause หรือยังไม่พร้อม)"}</div>
           <div class="small muted" style="margin-top:2px">
             ${sbOk
               ? `ซิงค์ล่าสุด: ${fdatetime(sb.lastSyncedAt)} · ${e(sb.url || "")}`
-              : `สาเหตุ: ${e(sb.lastError || "ไม่สามารถติดต่อโฮสต์ Supabase ได้")} — หากใช้ Supabase Free Plan เกิน 7 วันที่ไม่มีการใช้งาน โปรเจกต์จะถูก Pause อัตโนมัติ กรุณากด Restore ในหน้า Supabase Dashboard`}
+              : saveFailed
+                ? `สาเหตุ: ${e(save.lastError || "ไม่ทราบสาเหตุ")} · เมื่อ ${fdatetime(save.lastErrorAt)} · ชนิดคีย์: ${e(sb.keyKind || "—")}`
+                : `สาเหตุ: ${e(sb.lastError || "ไม่สามารถติดต่อโฮสต์ Supabase ได้")} — หากใช้ Supabase Free Plan เกิน 7 วันที่ไม่มีการใช้งาน โปรเจกต์จะถูก Pause อัตโนมัติ กรุณากด Restore ในหน้า Supabase Dashboard`}
           </div>
         </div>
         <a class="btn ${sbOk ? "soft" : "danger"} sm" href="https://supabase.com/dashboard/project/iftiyqhdczusjcsazinp" target="_blank">เปิด Supabase Dashboard</a>

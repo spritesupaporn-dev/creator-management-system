@@ -32,6 +32,24 @@ let lastSyncedAt = null;
 let initialSeedChecked = false;
 let lastSyncError = null;
 let supabaseHealthy = null;
+// Save (push) results are tracked separately so a later successful read cannot hide a failed save.
+let lastPushAt = null;
+let lastPushOk = null;
+let lastPushError = null;
+let lastPushErrorAt = null;
+
+// Describes which kind of key is configured without revealing it.
+function keyKind() {
+  if (!SUPABASE_KEY) return "none";
+  if (SUPABASE_KEY.startsWith("sb_secret_")) return "secret";
+  if (SUPABASE_KEY.startsWith("sb_publishable_")) return "publishable (อ่านได้อย่างเดียว ใช้บันทึกไม่ได้)";
+  try {
+    const role = JSON.parse(Buffer.from(SUPABASE_KEY.split(".")[1], "base64url").toString()).role;
+    return role === "service_role" ? "service_role" : `${role} (ไม่ใช่ service_role)`;
+  } catch {
+    return "unknown";
+  }
+}
 
 export function getSupabaseStatus() {
   return {
@@ -40,7 +58,22 @@ export function getSupabaseStatus() {
     healthy: supabaseHealthy,
     lastSyncedAt,
     lastError: lastSyncError,
+    keyKind: keyKind(),
+    save: { lastAttemptAt: lastPushAt, ok: lastPushOk, lastError: lastPushError, lastErrorAt: lastPushErrorAt },
   };
+}
+
+async function describeFailure(res) {
+  let text = "";
+  try { text = (await res.text()).replace(/\s+/g, " ").slice(0, 300); } catch {}
+  return `HTTP ${res.status}${text ? ` — ${text}` : ""}`;
+}
+
+function recordPushFailure(message) {
+  lastPushOk = false;
+  lastPushError = message;
+  lastPushErrorAt = new Date().toISOString();
+  console.error("Supabase save failed:", message);
 }
 
 function headers(extra = {}) {
@@ -112,7 +145,8 @@ export async function pullFromSupabase(db) {
     );
     if (!res.ok) {
       supabaseHealthy = false;
-      lastSyncError = `HTTP ${res.status} จาก Supabase`;
+      lastSyncError = `อ่านจาก Supabase ไม่สำเร็จ: ${await describeFailure(res)}`;
+      console.error("Supabase read failed:", lastSyncError);
       return;
     }
     supabaseHealthy = true;
@@ -169,33 +203,43 @@ export async function pullFromSupabase(db) {
 }
 
 export async function pushToSupabase(db) {
-  if (!isSupabaseEnabled() || !initialSeedChecked) return;
+  if (!isSupabaseEnabled()) return;
+  lastPushAt = new Date().toISOString();
+  if (!initialSeedChecked) {
+    recordPushFailure("ข้ามการบันทึก: เซิร์ฟเวอร์นี้ยังโหลดข้อมูลจาก Supabase ไม่สำเร็จ");
+    return;
+  }
   try {
     const payload = exportDbSnapshot(db);
-    const updated_at = new Date().toISOString();
+    const body = JSON.stringify([{ key: "snapshot", payload, updated_at: lastPushAt }]);
     const res = await fetch(
       `${SUPABASE_URL}/rest/v1/cms_cloud_store?on_conflict=key`,
       {
         method: "POST",
         headers: headers({ Prefer: "resolution=merge-duplicates,return=minimal" }),
-        body: JSON.stringify([{ key: "snapshot", payload, updated_at }]),
+        body,
         signal: AbortSignal.timeout(8000),
       }
     );
     if (res.ok) {
-      lastSyncedAt = updated_at;
+      lastSyncedAt = lastPushAt;
       supabaseHealthy = true;
       lastSyncError = null;
+      lastPushOk = true;
     } else {
+      const msg = `${await describeFailure(res)} (ขนาดข้อมูล ${Math.round(body.length / 1024)} KB)`;
       supabaseHealthy = false;
-      lastSyncError = `HTTP ${res.status} ระหว่างบันทึกข้อมูลลง Supabase`;
+      lastSyncError = `บันทึกลง Supabase ไม่สำเร็จ: ${msg}`;
+      recordPushFailure(msg);
+      return;
     }
     // Mirror tables to relational PostgreSQL tables in Supabase Table Editor
     await mirrorTablesToPostgres(payload);
   } catch (err) {
+    const msg = `${err?.name === "TimeoutError" ? "หมดเวลา 8 วินาที" : ""} ${err?.cause?.code || err.message || "บันทึกข้อมูลลง Supabase ไม่สำเร็จ"}`.trim();
     supabaseHealthy = false;
-    lastSyncError = err?.cause?.code || err.message || "บันทึกข้อมูลลง Supabase ไม่สำเร็จ";
-    console.error("Supabase push warning:", err.message);
+    lastSyncError = msg;
+    recordPushFailure(msg);
   }
 }
 
